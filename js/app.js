@@ -1,7 +1,7 @@
 /* Finanças da Casa — Fase 1, Etapa 1.1
    Perfis estilo Netflix, senha opcional, recuperação, ajustes por perfil, mascotes animados e backup. */
 (function () {
-  const APP_VERSION = '1.0.0 (completo)';
+  const APP_VERSION = '1.1.0 (itens)';
   const $app = document.getElementById('app');
 
   const DEFAULT_PROFILES = [
@@ -373,6 +373,15 @@
         </section>
 
         ${L.settingsCats()}
+
+        <section class="card">
+          <h3>Gastos no cartão de crédito</h3>
+          <label class="lbl">Contam no mês…</label>
+          ${seg('cardMonth', [['fatura', 'Da fatura'], ['compra', 'Da compra']], p.prefs.cardMonth || 'fatura')}
+          <p class="tiny">${(p.prefs.cardMonth || 'fatura') === 'fatura'
+            ? 'Da fatura: comprou dia 20 e caiu na fatura de dezembro? Conta em dezembro, que é quando o dinheiro sai. Parcelado conta uma parcela por mês.'
+            : 'Da compra: conta no dia em que você comprou, com o valor inteiro, mesmo que vá pagar na fatura do mês seguinte.'}</p>
+        </section>
 
         <section class="card">
           <h3>Nome do perfil</h3>

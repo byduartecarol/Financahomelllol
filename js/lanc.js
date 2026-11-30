@@ -11,7 +11,25 @@
 
     /* ---------- dados ---------- */
     const txs = () => S.recs.filter((r) => r.type === 'tx');
-    const monthTx = () => txs().filter((r) => String(r.date).slice(0, 7) === M.mkey(S.month));
+    // Em qual mês um gasto no cartão conta? 'fatura' (padrão): no mês em que a fatura vence, parcela por parcela.
+    // 'compra': no dia da compra, valor inteiro.
+    const cardMode = () => (S.cur && S.cur.prefs && S.cur.prefs.cardMonth) || 'fatura';
+    const cardOf = (r) => r.pay === 'credito' && r.dir === 'out' && S.recs.find((x) => x.id === r.wallet && x.kind === 'cartao');
+    function txIn(key) {
+      const all = txs();
+      if (cardMode() !== 'fatura') return all.filter((r) => String(r.date).slice(0, 7) === key);
+      const out = [];
+      all.forEach((r) => {
+        const w = cardOf(r);
+        if (!w) { if (String(r.date).slice(0, 7) === key) out.push(r); return; }
+        const k0 = M.faturaOf(r.date, w.closeDay, w.dueDay), n = r.parcelas || 1;
+        const i = (Number(key.slice(0, 4)) - Number(k0.slice(0, 4))) * 12 + Number(key.slice(5)) - Number(k0.slice(5));
+        if (i < 0 || i >= n) return;
+        out.push(n === 1 && i === 0 ? { ...r, viaFatura: w.name } : { ...r, cents: M.split(r.cents, n)[i], parcelaN: i + 1, viaFatura: w.name, fullCents: r.cents });
+      });
+      return out;
+    }
+    const monthTx = () => txIn(M.mkey(S.month));
     const wallets = (kind) => S.recs.filter((r) => r.type === 'wallet' && (!kind || r.kind === kind))
       .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
     const wname = (id) => (S.recs.find((r) => r.id === id) || {}).name;
@@ -263,15 +281,39 @@
        plan: { type:'plan', key:'AAAA-MM', out:{cat:centavos}, in:{cat:centavos} }
        Vale para o mês da chave e os seguintes, até existir outro plano. */
     const planRec = (key) => S.recs.filter((r) => r.type === 'plan' && r.key <= key).sort((a, b) => b.key.localeCompare(a.key))[0] || null;
+    // itens do planejamento (ex.: Casa → Aluguel, Luz) e a qual item cada lançamento pertence
+    const nk = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    function planItems(dir, cat, key) {
+      const pr = planRec(key); if (!pr || !pr.items) return [];
+      return (pr.items[(dir === 'in' ? 'in:' : '') + cat] || []).filter((it) => (it.name || '').trim());
+    }
+    function itemOf(r, items) {
+      if (!items.length) return null;
+      if (r.item) return items.find((it) => nk(it.name) === nk(r.item)) || null;
+      const d = nk(r.desc); if (!d) return null;   // lançamentos antigos: casa pela descrição ("Luz", "Conta de luz")
+      return items.find((it) => d === nk(it.name) || d.startsWith(nk(it.name) + ' ') || d.endsWith(' ' + nk(it.name))) || null;
+    }
+    function itemStatus(r) {
+      const its = planItems(r.dir, r.cat, r.date.slice(0, 7)); const it = itemOf(r, its); if (!it) return null;
+      const key = cardOf(r) && cardMode() === 'fatura' ? (() => { const w = cardOf(r); return M.faturaOf(r.date, w.closeDay, w.dueDay); })() : r.date.slice(0, 7);
+      const real = txIn(key).filter((x) => x.dir === r.dir && x.cat === r.cat && itemOf(x, its) === it).reduce((a, x) => a + x.cents, 0);
+      return { it, real, key };
+    }
     function budget(key) {
       const pr = planRec(key);
       const pOut = (pr && pr.out) || {}, pIn = (pr && pr.in) || {};
       const pItems = (pr && pr.items) || {};
-      const tx = txs().filter((r) => String(r.date).slice(0, 7) === key);
+      const tx = txIn(key);
       const realBy = (dir) => { const m = {}; tx.filter((r) => r.dir === dir).forEach((r) => { m[r.cat] = (m[r.cat] || 0) + r.cents; }); return m; };
       const rOut = realBy('out'), rIn = realBy('in');
       const rows = (pl, re, pre = '') => [...new Set([...Object.keys(pl).filter((k) => pl[k] > 0), ...Object.keys(re)])]
-        .map((cat) => ({ cat, c: M.cat(cat), plan: pl[cat] || 0, real: re[cat] || 0, items: pItems[pre + cat] || [] }))
+        .map((cat) => {
+          const items = (pItems[pre + cat] || []).filter((it) => (it.name || '').trim() || it.cents);
+          const ctx = tx.filter((r) => r.cat === cat && r.dir === (pre ? 'in' : 'out'));
+          const itReal = items.map((it) => ctx.filter((r) => itemOf(r, items) === it).reduce((a, r) => a + r.cents, 0));
+          const loose = ctx.filter((r) => !itemOf(r, items)).reduce((a, r) => a + r.cents, 0);
+          return { cat, c: M.cat(cat), plan: pl[cat] || 0, real: re[cat] || 0, items, itReal, loose };
+        })
         .sort((a, b) => (b.plan || b.real) - (a.plan || a.real));
       const tot = (o) => Object.values(o).reduce((a, v) => a + (v || 0), 0);
       return { has: !!pr, inherited: pr && pr.key !== key ? pr.key : null, out: rows(pOut, rOut), inn: rows(pIn, rIn, 'in:'),
@@ -283,12 +325,18 @@
       const pct = r.plan ? Math.min(100, Math.round(r.real / r.plan * 100)) : 100;
       const diff = r.plan - r.real;
       const note = !r.plan ? 'sem planejamento' : income ? (diff > 0 ? `faltam entrar ${brl(diff)}` : 'recebido ✓') : diff >= 0 ? `sobram ${brl(diff)}` : `passou ${brl(-diff)}`;
-      const items = (r.items || []).filter((it) => it.cents);
+      const items = r.items || [];
       return `<button class="bud-row ${cls}" data-action="xcat" data-v="${esc(r.cat)}">
         <div class="bud-top"><span>${esc(r.c.emo)} ${esc(r.c.nome)}</span><span><b>${brl(r.real)}</b>${r.plan ? ` <small>de ${brl(r.plan)}</small>` : ''}</span></div>
         <div class="bud-bar"><div style="width:${pct}%"></div></div>
         <small class="bud-note">${note} ›</small>
-        ${items.length ? `<span class="bud-items">${items.map((it) => `${esc(it.name)} ${brl(it.cents)}`).join(' · ')}</span>` : ''}</button>`;
+        ${items.length ? `<span class="sub-items">${items.map((it, i) => {
+          const re = r.itReal[i] || 0, c2 = pctCls(re, it.cents, income), p2 = it.cents ? Math.min(100, Math.round(re / it.cents * 100)) : 100;
+          const d2 = (it.cents || 0) - re;
+          return `<span class="sub-item ${c2}"><span class="si-top"><span>${esc(it.name || 'Item')}</span><span>${brl(re)} <small>de ${brl(it.cents || 0)}</small></span></span>
+            <span class="bud-bar sm"><span style="width:${p2}%"></span></span>
+            <small>${!it.cents ? '' : income ? (d2 > 0 ? `faltam ${brl(d2)}` : 'recebido ✓') : d2 === 0 ? "certinho no planejado ✓" : d2 > 0 ? `sobram ${brl(d2)}` : `passou ${brl(-d2)}`}</small></span>`;
+        }).join('')}${r.loose ? `<span class="sub-item loose"><span class="si-top"><span>Sem item</span><span>${brl(r.loose)}</span></span><small>lançado em ${esc(r.c.nome)} sem escolher o item</small></span>` : ''}</span>` : ''}</button>`;
     }
     function planCard() {
       const key = M.mkey(S.month);
@@ -352,11 +400,14 @@
       const c = M.cat(r.cat);
       const bits = [];
       if (r.desc) bits.push(c.nome);
+      if (r.item && nk(r.item) !== nk(r.desc)) bits.push(r.item);
       if (r.pay) bits.push(M.pay(r.pay).nome);
       if (r.wallet && wname(r.wallet)) bits.push(wname(r.wallet));
-      if (r.parcelas > 1) bits.push(`${r.parcelas}x de ${brl(Math.round(r.cents / r.parcelas))}`);
       const cw = r.pay === 'credito' && S.recs.find((x) => x.id === r.wallet && x.kind === 'cartao');
-      if (cw) bits.push(`fatura de ${M.monthName(M.faturaOf(r.date, cw.closeDay, cw.dueDay)).slice(0, 3)}`);
+      if (r.parcelaN) bits.push(`parcela ${r.parcelaN}/${r.parcelas} de ${brl(r.fullCents)}`);
+      else if (r.parcelas > 1) bits.push(`${r.parcelas}x de ${brl(Math.round(r.cents / r.parcelas))}`);
+      if (r.viaFatura && String(r.date).slice(0, 7) !== M.mkey(S.month)) bits.push(`compra de ${M.shortDate(M.parse(r.date))}, conta na fatura deste mês`);
+      else if (cw) bits.push(`fatura de ${M.monthName(M.faturaOf(r.date, cw.closeDay, cw.dueDay)).slice(0, 3)}`);
       if (r.dir === 'out' && r.ess === false) bits.push('não essencial');
       return `<button class="tx-row" data-action="editTx" data-id="${esc(r.id)}">
         <span class="tx-emo" aria-hidden="true">${c.emo}</span>
@@ -503,6 +554,10 @@
           <section class="card"><h3>Categoria</h3>
             <div class="cat-grid">${M.cats(f.dir).map((c) => `<button class="cat-chip ${f.cat === c.id ? 'on' : ''}" data-action="fcat" data-v="${esc(c.id)}"><span class="emo" aria-hidden="true">${esc(c.emo)}</span>${esc(c.nome)}</button>`).join('')}
               <button class="cat-chip new" data-action="newCat" data-ret="lancar"><span class="emo" aria-hidden="true">＋</span>Nova categoria</button></div>
+            ${(() => { if (!f.cat) return ''; const its = planItems(f.dir, f.cat, (f.date || today()).slice(0, 7)); if (!its.length) return '';
+              const cur = f.item === undefined ? (itemOf(f, its) || {}).name || '' : f.item || '';
+              return `<label class="lbl">De qual item do planejamento?</label><div class="chips">${its.map((it) => `<button class="chip ${nk(cur) === nk(it.name) ? 'on' : ''}" data-action="fitem" data-v="${esc(it.name)}">${esc(it.name)}</button>`).join('')}
+                <button class="chip ${cur ? '' : 'on'}" data-action="fitem" data-v="">Outro / nenhum</button></div>`; })()}
           </section>
           ${paySec}
           <section class="card"><h3>Detalhes</h3>
@@ -527,7 +582,10 @@
       const filt = S.xfilter || 'todos';
       const xpay = S.xpay || '';
       const xcat = S.xcat || '';
-      const list = all.filter((r) => (filt === 'todos' || (filt === 'out' ? r.dir === 'out' : r.dir === 'in')) && (!xpay || r.pay === xpay) && (!xcat || r.cat === xcat)).sort(sortTx);
+      const xitem = xcat ? S.xitem || '' : '';
+      const itsX = xitem ? planItems('out', xcat, M.mkey(S.month)).concat(planItems('in', xcat, M.mkey(S.month))) : [];
+      const list = all.filter((r) => (filt === 'todos' || (filt === 'out' ? r.dir === 'out' : r.dir === 'in')) && (!xpay || r.pay === xpay) && (!xcat || r.cat === xcat)
+        && (!xitem || (xitem === '_sem' ? !itemOf(r, itsX) : (itemOf(r, itsX) || {}).name === xitem))).sort(sortTx);
       const byPay = M.PAYS.map((p) => ({ ...p, total: M.sum(outL.filter((r) => r.pay === p.id)) }));
       const groups = [];
       list.forEach((r) => { const g = groups[groups.length - 1]; if (g && g.date === r.date) g.items.push(r); else groups.push({ date: r.date, items: [r] }); });
@@ -555,7 +613,9 @@
           </section>` : ''}
           <div class="chips">${btns('xfilter', [['todos', 'Tudo'], ['out', 'Gastos'], ['in', 'Receitas']], filt)}</div>
           ${xpay ? `<p class="small">Mostrando só gastos em <b>${M.pay(xpay).nome}</b>: ${brl(M.sum(list))}</p>` : ''}
-          ${xcat ? `<div class="cat-filter"><span>${esc(M.cat(xcat).emo)} <b>${esc(M.cat(xcat).nome)}</b>: ${list.length} lançamento(s) · ${brl(M.sum(list))}</span><button class="chip sm" data-action="xcat" data-v="">✕ Todas as categorias</button></div>` : ''}
+          ${xcat ? `<div class="cat-filter"><span>${esc(M.cat(xcat).emo)} <b>${esc(M.cat(xcat).nome)}</b>${S.xitem ? ` › <b>${esc(S.xitem === '_sem' ? 'Sem item' : S.xitem)}</b>` : ''}: ${list.length} lançamento(s) · ${brl(M.sum(list))}</span><button class="chip sm" data-action="xcat" data-v="">✕ Todas as categorias</button></div>
+            ${(() => { const its = planItems(M.cat(xcat).dir || 'out', xcat, M.mkey(S.month)).concat(planItems('in', xcat, M.mkey(S.month))); if (!its.length) return '';
+              return `<div class="chips">${btns('xitem', [['', 'Todos os itens'], ...its.map((it) => [it.name, it.name]), ['_sem', 'Sem item']], S.xitem || '')}</div>`; })()}` : ''}
           ${groups.length ? groups.map((g) => `<section class="day"><h4>${M.dayLabel(g.date)}</h4><div class="tx-list">${g.items.map(txRow).join('')}</div></section>`).join('')
             : `<section class="card"><p class="empty">Nenhum lançamento ${filt === 'in' ? 'de receita ' : filt === 'out' ? 'de gasto ' : ''}neste mês.</p></section>`}
         </main>${X.nav('extrato')}</div>`;
@@ -786,7 +846,7 @@
 
     /* ---------- resumo e gráficos (Fase 2) ---------- */
     function totalsOf(key) {
-      const tx = txs().filter((r) => String(r.date).slice(0, 7) === key);
+      const tx = txIn(key);
       const outL = tx.filter((r) => r.dir === 'out');
       const byCat = {};
       outL.forEach((r) => { byCat[r.cat] = (byCat[r.cat] || 0) + r.cents; });
@@ -1202,6 +1262,8 @@
       ['Como recebo lembrete das contas?', 'Contas do mês → Mandar pro Google Agenda. Ele avisa 3 dias antes e no dia, mesmo com o app fechado.'],
       ['Guardar na caixinha conta como gasto?', 'Não. A caixinha é só uma anotação de quanto você separou pra uma meta. O dinheiro de verdade fica onde você guardar.'],
       ['Como funciona a vontade de comprar?', 'Anote o que quer e o preço. Depois de 24h o app pergunta se ainda quer. Se desistir, o valor entra no "poupado" e pode ir pra uma caixinha.'],
+      ['Comprei no cartão e apareceu no mês errado?', 'Em Ajustes → Gastos no cartão, escolha: "Da fatura" conta no mês em que a fatura vence (parcela por parcela); "Da compra" conta no dia da compra, valor inteiro.'],
+      ['Como controlo Luz, Aluguel… dentro de Casa?', 'No planejamento, toque em "detalhar em itens". Depois, ao lançar um gasto em Casa, escolha o item (Luz, Aluguel…). O Orçamento mostra cada item: gasto × planejado.'],
       ['O app diz onde investir?', 'Não. O Gato investidor só faz contas e ensina o básico. A taxa Selic vem da API pública do Banco Central (o app só lê o número).'],
       ['Esqueci a senha. E agora?', 'Na tela da senha, toque em "Esqueci a senha" e use o código de recuperação que apareceu quando a senha foi criada.']
     ];
@@ -1374,7 +1436,7 @@
       const bd = budget(key);
       const dl = dueList(key).filter((d) => d.key === key);
       const us = subs(), ds = debts(true).filter((d) => !d.quitada || debtPaidIn(d, key));
-      const list = txs().filter((r) => String(r.date).slice(0, 7) === key).sort((a, b) => a.date.localeCompare(b.date));
+      const list = txIn(key).sort((a, b) => a.date.localeCompare(b.date));
       const cats = Object.entries(t.byCat).sort((a, b) => b[1] - a[1]);
       const adm = X.inAdm();
       const td = (v, cls = '') => `<td class="${cls}">${v}</td>`;
@@ -1834,7 +1896,8 @@
         X.render();
       },
       nclear() { readF(); S.f.cents = 0; X.render(); },
-      fcat(d) { readF(); S.f.cat = d.v; S.f.ess = null; X.render(); },
+      fcat(d) { readF(); if (S.f.cat !== d.v) S.f.item = undefined; S.f.cat = d.v; S.f.ess = null; X.render(); },
+      fitem(d) { readF(); S.f.item = d.v || null; if (d.v && !(S.f.desc || '').trim()) S.f.desc = d.v; X.render(); },
       fpay(d) {
         readF();
         S.f.pay = d.v;
@@ -1865,6 +1928,10 @@
           desc: (f.desc || '').trim().slice(0, 60), date: f.date || today(),
           createdAt: f.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString()
         };
+        { const its = planItems(rec.dir, rec.cat, rec.date.slice(0, 7));
+          const it = f.item === undefined ? itemOf(rec, its) : its.find((x) => nk(x.name) === nk(f.item));
+          if (it) rec.item = it.name; else delete rec.item;
+          ['billId', 'billKey', 'debtId', 'debtN', 'subId', 'wishId'].forEach((k) => { if (f[k]) rec[k] = f[k]; }); }
         await put(rec);
         if (rec.dir === 'out') { S.cur.prefs.lastPay = rec.pay; S.cur.prefs.lastWallet = rec.wallet; await X.save(S.cur); }
         const wasEdit = !!f.id;
@@ -1873,6 +1940,10 @@
         S.month = new Date(M.parse(rec.date).getFullYear(), M.parse(rec.date).getMonth(), 1);
         if (wasEdit) { goBackTo(S.lancReturn); X.toast('Lançamento atualizado.'); return; }
         const r = reaction(rec);
+        const ist = itemStatus(rec);
+        { const w = cardOf(rec); if (w && cardMode() === 'fatura') { const k = M.faturaOf(rec.date, w.closeDay, w.dueDay);
+          if (k !== rec.date.slice(0, 7)) setTimeout(() => X.toast(`💳 Vai contar em ${M.monthName(k).toLowerCase()}, na fatura do ${w.name}${rec.parcelas > 1 ? ' (uma parcela por mês)' : ''}.`), ist ? 4200 : 1800); } }
+        if (ist && ist.it.cents) setTimeout(() => X.toast(`${ist.it.name}: ${brl(ist.real)} de ${brl(ist.it.cents)}${ist.real > ist.it.cents ? ` · passou ${brl(ist.real - ist.it.cents)}` : ` · sobram ${brl(ist.it.cents - ist.real)}`}`), 1800);
         if (S.lancReturn === 'wdetail') { X.go('wdetail'); X.toast(r.fala); return; }
         S.mood = r.mood; S.fala = r.fala; X.go('home');
         if (r.fx === 'celebrate') X.celebrate();
@@ -1892,7 +1963,8 @@
         X.toast(X.catFala(X.tone(S.cur), 'apagado'));
       },
       xfilter(d) { S.xfilter = d.v; if (d.v === 'in') S.xpay = ''; X.render(); },
-      xcat(d) { S.xcat = d.v; if (d.v) { S.xfilter = 'todos'; S.xpay = ''; } X.go('extrato'); },
+      xitem(d) { S.xitem = d.v; X.render(); },
+      xcat(d) { S.xitem = ''; S.xcat = d.v; if (d.v) { S.xfilter = 'todos'; S.xpay = ''; } X.go('extrato'); },
       xpay(d) { S.xpay = S.xpay === d.v ? '' : d.v; if (S.xpay) S.xfilter = 'out'; X.render(); },
       openWallet(d) { S.wd = d.id; S.fk = null; S.wdReturn = 'carteira'; X.go('wdetail'); },
       goContas() { X.go('contas'); },
@@ -2246,6 +2318,7 @@
         const mine = myPart(b, v);
         const tx = { id: Sec.uid(), type: 'tx', dir: 'out', cents: mine, cat: b.cat || 'casa', pay: S.bp.pay, wallet: S.bp.wallet || null, ess: b.ess !== false,
           parcelas: 1, desc: b.name + (b.payer === 'dividido' ? ` (sua parte ${b.share || 50}%)` : ''), date: today(), billId: b.id, billKey: S.bp.key, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+        { const it = planItems('out', tx.cat, tx.date.slice(0, 7)).find((x) => nk(x.name) === nk(b.name)); if (it) tx.item = it.name; }
         await put(tx);
         const cur = billPay(b, S.bp.key);
         await put({ ...(cur || { id: `bp-${b.id}-${S.bp.key}`, type: 'billpay', bill: b.id, key: S.bp.key }), cents: v, paidAt: new Date().toISOString(), txId: tx.id });

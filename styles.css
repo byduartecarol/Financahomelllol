@@ -534,3 +534,18 @@ button.bud-row { display: block; width: 100%; background: none; border: 0; borde
 .inv-fill.p1 { background: var(--s2); }
 .inv-fill.p2 { background: var(--s1); }
 .taxa-box .warn { color: var(--danger); font-weight: 600; }
+
+/* ===== 1.1.0: itens do planejamento com real × planejado ===== */
+.sub-items { display: block; margin: 8px 0 2px 10px; padding-left: 10px; border-left: 3px solid var(--line); }
+.sub-item { display: block; padding: 5px 0; }
+.si-top { display: flex; justify-content: space-between; gap: 8px; font-size: .9rem; }
+.si-top small { color: var(--muted); }
+.sub-item > small { display: block; font-size: .78rem; color: var(--muted); }
+.bud-bar.sm { display: block; height: 6px; margin: 4px 0 2px; }
+.bud-bar.sm > span { display: block; height: 100%; border-radius: 99px; background: var(--pri); }
+.sub-item.near .bud-bar.sm > span { background: #e39a3c; }
+.sub-item.over .bud-bar.sm > span { background: var(--danger); }
+.sub-item.over > small { color: var(--danger); font-weight: 600; }
+.sub-item.near > small { color: #b4651c; font-weight: 600; }
+.sub-item.low .bud-bar.sm > span { background: #e39a3c; }
+.sub-item.loose .si-top { color: var(--muted); }

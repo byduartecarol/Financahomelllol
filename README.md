@@ -4,6 +4,10 @@ App de finanças da casa (perfis "Mãe" e "Eu"), em português, salvo só no cel
 Sem servidor, sem login de banco, sem conexão com banco. Backup por arquivo JSON.
 
 ## Onde paramos
+**Versão 1.1.0:**
+- **Itens do planejamento viram subcategorias:** ao lançar em uma categoria que tem itens no plano (ex.: Casa → Aluguel, Luz), aparecem chips "De qual item?". O lançamento guarda `item` (nome). O Orçamento mostra real × planejado por item + "Sem item". Lançamentos antigos casam pela descrição. Pagar conta fixa casa o item pelo nome da conta. Extrato filtra por item.
+- **Cartão conta no mês da fatura** (padrão; Ajustes → Gastos no cartão → Da fatura / Da compra). `txIn(key)` gera uma entrada virtual por parcela no mês da fatura (`parcelaN`, `viaFatura`). Usado no início, extrato, orçamento, resumo e relatório.
+
 **Versão 1.0.0 — Fase 3 completa:**
 - **Gato investidor** (`investir`): simulador parado × poupança × renda fixa (% do CDI, IR regressivo) e 10 lições "Aprenda a investir". Só ensina, nunca recomenda.
   Selic da API pública do Banco Central (SGS série 432), com fonte e data no rodapé; sem internet usa a última guardada (padrão: 13,75%, Copom de 04/11/2026); aviso quando tem mais de 31 dias; dá pra digitar a taxa.
