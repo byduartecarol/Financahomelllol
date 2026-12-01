@@ -4,6 +4,15 @@ App de finanças da casa (perfis "Mãe" e "Eu"), em português, salvo só no cel
 Sem servidor, sem login de banco, sem conexão com banco. Backup por arquivo JSON.
 
 ## Onde paramos
+**Versão 1.4.0:** Ajustes → Modo do app: Completo / Simples (`prefs.simpleMode`, por perfil). Simples esconde gato investidor, vontade de comprar, rotina, próximos dias, assinaturas, limites e itens do planejamento. Só esconde, não apaga dados.
+
+**Versão 1.3.1:** em Próximos dias, "💳 pagar no crédito" em contas fixas (vale todo mês: `bill.cardPay`, `cardFee`) e gastos previstos (`exp.cardPay`): o valor + taxa opcional sai no vencimento da fatura do cartão escolhido; o que cai depois do período aparece em "Empurrado pro cartão". Pagar a conta já sugere crédito naquele cartão.
+
+**Versão 1.3.0:**
+- **Próximos dias** (`caixa2`): saldo de hoje (prefs.caixa) + entradas previstas (`inc`, mensal por dia ou uma vez) − contas/dívidas/faturas não pagas (dueList) − gastos previstos (`exp`), dia a dia; mostra quando fica negativo e quanto falta antes da próxima entrada. Janela 7/15/30 dias ou fim do mês. Valor real da fatura (`fatval`) sobrescreve o calculado.
+- **Gastos × Saiu da conta:** gastos do mês voltam a contar pela data da compra (cartão incluso); "💸 Saiu da conta" = Pix/débito/dinheiro + faturas pagas no mês (`saidaConta`). Removida a opção "da fatura" da 1.1.0.
+- **Dívidas:** escolher qual parcela pagar (inclusive adiantar uma futura) e o valor pago; `tx.debtKey` diz de qual mês é a parcela.
+
 **Versão 1.2.0:**
 - **Rotina do mês** (`rot` + `rotdone` por mês): lembretes que se repetem todo mês ou "uma vez só", com grupo e dia; card no Início com progresso e atrasados; modelos prontos (relacionamento com bancos, rotina da casa); exporta .ics mensal.
 - **Limite dos cartões**: campo no cartão, histórico de aumentos (`limitHist`), limite total e meta na Carteira.

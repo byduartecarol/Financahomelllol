@@ -562,3 +562,22 @@ button.bud-row { display: block; width: 100%; background: none; border: 0; borde
 .rot-row.ok .rot-txt span { text-decoration: line-through; color: var(--muted); }
 .rot-row.late .rot-txt small { color: var(--danger); font-weight: 600; }
 .lim-box { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 10px; }
+
+/* ===== 1.3.0: próximos dias (fluxo de caixa) ===== */
+.alert-card { border: 2px solid var(--danger); }
+.alert-card b { color: var(--danger); }
+.ok-card { border: 2px solid var(--pri); }
+.tips { margin: 4px 0 6px; padding-left: 18px; }
+.tips li { margin: 3px 0; }
+.sm-btn { margin-top: 8px; padding: 6px 14px; font-size: .9rem; align-self: flex-start; }
+.warn-txt { color: #b4651c; font-weight: 600; }
+.cx-day { border-top: 1px solid var(--line); padding: 8px 0; }
+.cx-day:first-of-type { border-top: 0; }
+.cx-dh { display: flex; justify-content: space-between; font-size: .95rem; margin-bottom: 4px; }
+.cx-dh span { font-variant-numeric: tabular-nums; font-weight: 700; }
+.cx-it { display: flex; justify-content: space-between; gap: 8px; font-size: .9rem; padding: 3px 0 3px 8px; }
+.cx-r { display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; }
+.cx-r .link { font-size: .78rem; padding: 0; }
+.card.total .sm-btn { background: #fff; color: var(--pri); border: 0; font-weight: 700; }
+.sum3.cx3 b { font-size: .95rem; white-space: nowrap; }
+.push-row span { text-transform: none; }

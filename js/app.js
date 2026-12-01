@@ -1,7 +1,7 @@
 /* Finanças da Casa — Fase 1, Etapa 1.1
    Perfis estilo Netflix, senha opcional, recuperação, ajustes por perfil, mascotes animados e backup. */
 (function () {
-  const APP_VERSION = '1.2.0 (rotina)';
+  const APP_VERSION = '1.3.1 (pagar no crédito)';
   const $app = document.getElementById('app');
 
   const DEFAULT_PROFILES = [
@@ -376,11 +376,7 @@
 
         <section class="card">
           <h3>Gastos no cartão de crédito</h3>
-          <label class="lbl">Contam no mês…</label>
-          ${seg('cardMonth', [['fatura', 'Da fatura'], ['compra', 'Da compra']], p.prefs.cardMonth || 'fatura')}
-          <p class="tiny">${(p.prefs.cardMonth || 'fatura') === 'fatura'
-            ? 'Da fatura: comprou dia 20 e caiu na fatura de dezembro? Conta em dezembro, que é quando o dinheiro sai. Parcelado conta uma parcela por mês.'
-            : 'Da compra: conta no dia em que você comprou, com o valor inteiro, mesmo que vá pagar na fatura do mês seguinte.'}</p>
+          <p class="small">A compra no cartão entra nos <b>gastos do mês em que você comprou</b> (na categoria certa). O pagamento da fatura entra em <b>💸 Saiu da conta</b> no mês em que você paga. São duas contas diferentes, então não duplica.</p>
         </section>
 
         <section class="card">

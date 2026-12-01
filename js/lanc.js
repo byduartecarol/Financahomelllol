@@ -13,7 +13,18 @@
     const txs = () => S.recs.filter((r) => r.type === 'tx');
     // Em qual mês um gasto no cartão conta? 'fatura' (padrão): no mês em que a fatura vence, parcela por parcela.
     // 'compra': no dia da compra, valor inteiro.
-    const cardMode = () => (S.cur && S.cur.prefs && S.cur.prefs.cardMonth) || 'fatura';
+    // Gastos do mês contam pela data da compra (inclusive cartão). O que sai da conta é outra conta: saidaConta().
+    const cardMode = () => 'compra';
+    // Dinheiro que saiu da conta no mês: Pix, débito, dinheiro (inclui contas e parcelas pagas assim) + faturas pagas no mês.
+    function saidaConta(key) {
+      const nc = txs().filter((r) => r.dir === 'out' && r.pay !== 'credito' && String(r.date).slice(0, 7) === key).reduce((a, r) => a + r.cents, 0);
+      const fats = S.recs.filter((r) => r.type === 'fatpaid' && r.paidAt && M.mkey(new Date(r.paidAt)) === key).map((r) => {
+        const ov = S.recs.find((x) => x.type === 'fatval' && x.wallet === r.wallet && x.key === r.key);
+        const w = S.recs.find((x) => x.id === r.wallet);
+        return { name: w ? w.name : 'cartão', key: r.key, cents: ov ? ov.cents : r.cents };
+      });
+      return { nc, fats, total: nc + fats.reduce((a, f) => a + f.cents, 0) };
+    }
     const cardOf = (r) => r.pay === 'credito' && r.dir === 'out' && S.recs.find((x) => x.id === r.wallet && x.kind === 'cartao');
     function txIn(key) {
       const all = txs();
@@ -195,7 +206,8 @@
             cents: d.parcela, mine: d.parcela, st, due, paid: !!paidTx });
         });
         wallets('cartao').forEach((w) => {
-          const tot = M.sum(faturaItems(w, k));
+          const ov = S.recs.find((x) => x.type === 'fatval' && x.wallet === w.id && x.key === k);
+          const tot = ov ? ov.cents : M.sum(faturaItems(w, k));
           if (!tot) return;
           const fs = faturaStatus(w, k);
           const st = fs.id === 'paga' ? dueStatus(fs.due, true) : fs.id === 'aberta' ? { ...dueStatus(fs.due, false), id: 'aberta', label: `Aberta · fecha ${M.shortDate(fs.close)}` } : dueStatus(fs.due, false);
@@ -250,7 +262,7 @@
     }
     const restantes = (d) => Math.max(0, d.total - d.pagas);
     const saldoDe = (d) => d.saldo && d.saldo > 0 ? d.saldo : d.parcela * restantes(d);
-    const debtPaidIn = (d, key) => txs().find((r) => r.debtId === d.id && String(r.date).slice(0, 7) === key)
+    const debtPaidIn = (d, key) => txs().find((r) => r.debtId === d.id && (r.debtKey || String(r.date).slice(0, 7)) === key)
       || ((d.paidKeys || []).includes(key) || (d.startKey && key < d.startKey) ? { prepaid: true } : null);
     // começa no mês em que foi cadastrada (versões antigas pulavam o mês quando ela "já estava paga")
     const debtStart = (d) => { const cm = M.mkey(new Date(d.createdAt || Date.now())); return d.startKey && d.startKey < cm ? d.startKey : cm; };
@@ -436,8 +448,11 @@
       return `<section class="card total">
           <span>Falta pagar em ${X.monthLabel(S.month).split(' de ')[0].toLowerCase()}</span>
           <strong>${brl(falta)}</strong>
-          <span class="sub">${dl.length ? (pend ? `${pend} conta(s) pendente(s)` : 'Tudo pago este mês ✓') : 'Nenhuma conta fixa cadastrada'} · saiu ${brl(out)} · entrou ${brl(inn)}</span>
-          <span class="bal ${bal < 0 ? 'neg-pill' : ''}">${bal < 0 ? '⚠️ ' : ''}${balanceLabel(bal)}: <b>${brl(bal)}</b></span>
+          <span class="sub">${dl.length ? (pend ? `${pend} conta(s) pendente(s)` : 'Tudo pago este mês ✓') : 'Nenhuma conta fixa cadastrada'}</span>
+          <span class="sub">🛒 Gastei (compras do mês): <b>${brl(out)}</b> · entrou ${brl(inn)}</span>
+          ${(() => { const sc = saidaConta(M.mkey(S.month)); const real = inn - sc.total;
+            return `<span class="sub">💸 Saiu da conta: <b>${brl(sc.total)}</b>${sc.fats.length ? ` <small>(${sc.fats.length} fatura${sc.fats.length > 1 ? 's' : ''} paga${sc.fats.length > 1 ? 's' : ''})</small>` : ''}</span>
+              <span class="bal ${real < 0 ? 'neg-pill' : ''}">${real < 0 ? '⚠️ ' : ''}Entrou − saiu da conta: <b>${brl(real)}</b></span>`; })()}
           ${others.length ? `<span class="sub">Outras pessoas pagam: ${brl(M.sum(others))} (${others.length} conta${others.length > 1 ? 's' : ''})</span>` : ''}
         </section>
         ${planCard()}
@@ -452,6 +467,10 @@
         <div class="quick-links"><button class="btn" data-action="goResumo">📈 Resumo e gráficos</button><button class="btn" data-action="goDividas">💸 Dívidas${debts().length ? ` (${debts().length})` : ''}</button>
           ${subs().length ? '' : '<button class="btn" data-action="goSubs">📺 Assinaturas</button>'}<button class="btn" data-action="goRelatorio">🖨️ Relatório do mês</button>
           <button class="btn" data-action="goCaixinhas">🐷 Caixinhas${goals().length ? ` (${goals().length})` : ''}</button><button class="btn" data-action="goVontades">🛒 Vontade de comprar</button></div>
+        ${(() => { if (!incs().length && !S.cur.prefs.caixa) return `<section class="card"><button class="plan-btn" data-action="goCaixa2"><b>📅 O dinheiro dá até a próxima entrada?</b><small class="bud-note">Veja contas × entradas dia a dia</small></button></section>`;
+          const P = caixaPlan(15);
+          return `<section class="card ${P.firstNeg ? 'alert-card' : ''}"><button class="plan-btn" data-action="goCaixa2"><b>📅 Próximos 15 dias: ${P.firstNeg ? `<span class="neg">falta ${brl(-P.min)}</span>` : `fica ${brl(P.end)}`}</b>
+            <small class="bud-note">${P.firstNeg ? `fica negativo a partir de ${M.shortDate(M.parse(P.firstNeg))}` : `entra ${brl(P.inT)} · sai ${brl(P.outT)}`}${P.hasStart && P.startDate !== today() ? ' · atualize o valor de hoje' : ''}</small></button></section>`; })()}
         ${(() => { const key = M.mkey(new Date()); const l = rotActive(key); if (!l.length) return '';
           const dn = l.filter((r) => rotDone(r, key)).length; const d = new Date().getDate();
           const und = l.filter((r) => !rotDone(r, key)).sort((a, b) => (a.day || 99) - (b.day || 99));
@@ -1349,8 +1368,145 @@
       return L.map((l) => l.length > 74 ? l.match(/.{1,74}/g).join('\r\n ') : l).join('\r\n') + '\r\n';
     }
 
+    /* ---------- caixa dos próximos dias: o dinheiro dá até a próxima entrada? ---------- */
+    const incs = () => S.recs.filter((r) => r.type === 'inc').sort((a, b) => (a.day || 0) - (b.day || 0) || String(a.date || '').localeCompare(String(b.date || '')));
+    const exps = () => S.recs.filter((r) => r.type === 'exp' && !r.done);
+    const ymdOf = (d) => M.ymd(d);
+    // Conta paga no cartão: o dinheiro sai na data de vencimento da fatura em que ela cai (+ taxa, se tiver)
+    S.pushed = [];
+    function moveToCard(ev, m, endS) {
+      const w = S.recs.find((x) => x.id === m.wallet && x.kind === 'cartao'); if (!w) return false;
+      const k = M.faturaOf(m.from, w.closeDay, w.dueDay); const due = ymdOf(M.faturaDates(k, w.closeDay, w.dueDay).due);
+      const tot = m.cents + m.fee;
+      const mes = m.key ? ` de ${M.monthName(m.key).slice(0, 3).toLowerCase()}` : '';
+      const item = { date: due, cents: -tot, name: `${m.name}${mes} (no ${w.name})`, emo: '💳', kind: m.kind, id: m.id, key: m.key, moved: true, fee: m.fee, orig: m.from, fatKey: k, card: w.name };
+      if (due <= endS) ev.push(item); else S.pushed.push(item);
+      return true;
+    }
+    function caixaPlan(dias) {
+      S.pushed = [];
+      const t0 = M.parse(today());
+      const end = dias === 'fim' ? new Date(t0.getFullYear(), t0.getMonth() + 1, 0) : new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + Number(dias));
+      const endS = ymdOf(end), todayS = today();
+      const ev = [];
+      // saídas: contas, dívidas e faturas ainda não pagas (atrasadas entram hoje)
+      const k0 = M.mkey(t0), seen = new Set();
+      for (let k = k0, i = 0; k <= M.mkey(end) && i < 3; k = M.addMonths(k, 1), i++) {
+        dueList(k).forEach((d) => {
+          const id = `${d.kind}|${d.id}|${d.key}`; if (seen.has(id) || d.paid || d.other) return; seen.add(id);
+          const ds = ymdOf(d.due); if (ds > endS) return;
+          const amt = d.mine !== undefined ? d.mine : d.cents;
+          const bill = d.kind === 'bill' ? S.recs.find((x) => x.id === d.id) : null;
+          if (bill && bill.cardPay && moveToCard(ev, { name: d.name, cents: amt, fee: bill.cardFee || 0, wallet: bill.cardPay, from: ds < todayS ? todayS : ds, kind: 'bill', id: d.id, key: d.key }, endS)) return;
+          ev.push({ date: ds < todayS ? todayS : ds, late: ds < todayS, cents: -amt, name: d.name, emo: d.emo, kind: d.kind, id: d.id, key: d.key, estimated: d.estimated, canCard: d.kind === 'bill' });
+        });
+      }
+      // faturas que vencem no período mas não têm nada lançado: aparecem com R$ 0 pra você informar o valor real
+      for (let k = k0, i = 0; k <= M.mkey(end) && i < 3; k = M.addMonths(k, 1), i++) {
+        wallets('cartao').forEach((w) => {
+          if (seen.has(`fatura|${w.id}|${k}`)) return;
+          const fs = faturaStatus(w, k); if (fs.id === 'paga') return;
+          const ds = ymdOf(fs.due); if (ds < todayS || ds > endS) return;
+          ev.push({ date: ds, cents: 0, name: `Fatura ${w.name} (nada lançado)`, emo: '💳', kind: 'fatura', id: w.id, key: k, empty: true });
+        });
+      }
+      exps().forEach((e) => {
+        if (e.date > endS) return;
+        const from = e.date < todayS ? todayS : e.date;
+        if (e.cardPay && moveToCard(ev, { name: e.name, cents: e.cents, fee: e.cardFee || 0, wallet: e.cardPay, from, kind: 'exp', id: e.id }, endS)) return;
+        ev.push({ date: from, late: e.date < todayS, cents: -e.cents, name: e.name, emo: '🗓️', kind: 'exp', id: e.id, canCard: true });
+      });
+      // entradas previstas
+      incs().forEach((r) => {
+        if (r.once) { if (r.date >= todayS && r.date <= endS) ev.push({ date: r.date, cents: r.cents, name: r.name, emo: '💵', kind: 'inc', id: r.id }); return; }
+        for (let k = k0, i = 0; k <= M.mkey(end) && i < 3; k = M.addMonths(k, 1), i++) {
+          const ds = ymdOf(M.dayIn(k, r.day)); if (ds >= todayS && ds <= endS) ev.push({ date: ds, cents: r.cents, name: r.name, emo: '💵', kind: 'inc', id: r.id });
+        }
+      });
+      // no mesmo dia, entradas antes das saídas
+      ev.sort((a, b) => a.date.localeCompare(b.date) || b.cents - a.cents);
+      const cx = S.cur.prefs.caixa || null;
+      let bal = cx ? cx.cents : 0, min = bal, minDate = todayS, firstNeg = null;
+      const days = [];
+      ev.forEach((e) => {
+        let d = days[days.length - 1]; if (!d || d.date !== e.date) { d = { date: e.date, items: [], bal: 0 }; days.push(d); }
+        d.items.push(e); bal += e.cents; d.bal = bal;
+        if (bal < min) { min = bal; minDate = e.date; }
+        if (bal < 0 && !firstNeg) firstNeg = e.date;
+      });
+      const outT = -ev.filter((e) => e.cents < 0).reduce((a, e) => a + e.cents, 0), inT = ev.filter((e) => e.cents > 0).reduce((a, e) => a + e.cents, 0);
+      return { ev, days, start: cx ? cx.cents : 0, hasStart: !!cx, startDate: cx && cx.date, end: bal, endS, min, minDate, firstNeg, outT, inT };
+    }
+    function vCaixa2() {
+      const win = S.cxWin || 15;
+      const P = caixaPlan(win);
+      const dl = (s) => { const d = M.parse(s); return s === today() ? 'Hoje' : `${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][d.getDay()]}, ${M.shortDate(d)}`; };
+      let alerta = '';
+      if (P.firstNeg) {
+        const nextIn = P.ev.find((e) => e.cents > 0 && e.date > P.firstNeg);
+        const antes = P.ev.filter((e) => e.cents < 0 && e.date <= P.firstNeg);
+        alerta = `<section class="card alert-card"><b>⚠️ Falta ${brl(-P.min)} no ${dl(P.minDate).toLowerCase()}</b>
+          <p class="small">O dinheiro fica negativo a partir de ${dl(P.firstNeg).toLowerCase()}${nextIn ? `, antes de entrar <b>${brl(nextIn.cents)}</b> (${esc(nextIn.name)}) no ${dl(nextIn.date).toLowerCase()}` : ''}.</p>
+          <p class="small"><b>O que dá pra fazer:</b></p>
+          <ul class="small tips">${nextIn ? `<li>Ligar e pedir pra mudar o vencimento de alguma conta pra depois do dia ${M.parse(nextIn.date).getDate()} (muitas empresas deixam).</li>` : ''}
+            <li>Ver se alguma conta pode ser paga em partes, ou adiada sem juros.</li>
+            <li>Segurar gastos que não são essenciais até ${nextIn ? `o dia ${M.parse(nextIn.date).getDate()}` : 'entrar dinheiro'}.</li>
+            <li>Se for usar o cartão ou o limite da conta pra cobrir, saiba que juro de rotativo e cheque especial é muito alto.</li></ul>
+          ${antes.length ? `<p class="tiny">Até ${dl(P.firstNeg).toLowerCase()} saem ${brl(-antes.reduce((a, e) => a + e.cents, 0))}.</p>` : ''}</section>`;
+      } else if (P.ev.length && P.hasStart) {
+        alerta = `<section class="card ok-card"><b>✅ O dinheiro dá!</b><p class="small">O menor saldo é ${brl(P.min)} (${dl(P.minDate).toLowerCase()}). No fim do período sobram ${brl(P.end)}.</p></section>`;
+      }
+      return `<div class="page">
+        <header class="topbar"><button class="icon-btn" data-action="cx2Back">‹ Voltar</button><div class="who"><small>O dinheiro dá?</small><b>Próximos dias</b></div></header>
+        <main class="content">
+          <div class="chips">${btns('cxWin', [[7, '7 dias'], [15, '15 dias'], [30, '30 dias'], ['fim', 'Até o fim do mês']], win)}</div>
+          <section class="card total"><span>Dinheiro hoje (somando as contas)</span><strong>${P.hasStart ? brl(P.start) : '—'}</strong>
+            <span class="sub">${P.hasStart ? `informado ${P.startDate === today() ? 'hoje' : `em ${M.shortDate(M.parse(P.startDate))}`}` : 'Diga quanto tem pra fazer a conta'}</span>
+            <button class="btn ${P.hasStart ? '' : 'primary'} sm-btn" data-action="cxSaldo">${P.hasStart ? '✏️ Atualizar' : 'Informar quanto tenho'}</button></section>
+          ${P.hasStart && P.startDate !== today() ? '<p class="small warn-txt">⏰ O valor de hoje é de outro dia. Atualize pra conta ficar certa.</p>' : ''}
+          <div class="sum3 cx3"><div><small>Entra</small><b class="pos">+${brl(P.inT)}</b></div><div><small>Sai</small><b class="neg">−${brl(P.outT)}</b></div><div><small>Fica</small><b class="${P.end < 0 ? 'neg' : ''}">${brl(P.end)}</b></div></div>
+          ${alerta}
+          <div class="add-row add-top"><button class="btn primary" data-action="incNew">＋ Entrada prevista</button><button class="btn" data-action="expNew">＋ Gasto previsto</button></div>
+          <section class="card"><h3>Dia a dia</h3>
+            ${P.days.length ? P.days.map((d) => `<div class="cx-day"><div class="cx-dh"><b>${dl(d.date)}</b><span class="${d.bal < 0 ? 'neg' : ''}">fica ${brl(d.bal)}</span></div>
+              ${d.items.map((e) => `<div class="cx-it ${e.cents > 0 ? 'in' : ''}"><span>${esc(e.emo)} ${esc(e.name)}${e.late ? ' <small class="neg">atrasada</small>' : ''}${e.estimated ? ' <small>(estimado)</small>' : ''}</span>
+                <span class="cx-r"><b class="${e.cents > 0 ? 'pos' : ''}">${e.cents > 0 ? '+' : '−'}${brl(Math.abs(e.cents))}</b>${e.moved ? `<small>era dia ${M.parse(e.orig).getDate()}${e.fee ? ` · taxa ${brl(e.fee)}` : ''}</small><button class="link" data-action="cxUncard" data-kind="${e.kind}" data-id="${esc(e.id)}">voltar pra conta</button>` : ''}${e.kind === 'fatura' ? `<button class="link" data-action="fatVal" data-id="${esc(e.id)}" data-k="${e.key}">✏️ valor real</button>` : ''}${e.kind === 'exp' && !e.moved ? `<button class="link" data-action="expDone" data-id="${esc(e.id)}">✓ paguei</button>` : ''}${e.canCard && wallets('cartao').length ? `<button class="link" data-action="cxCard" data-kind="${e.kind}" data-id="${esc(e.id)}">💳 pagar no crédito</button>` : ''}</span></div>`).join('')}</div>`).join('')
+              : '<p class="empty">Nada previsto nesse período. Cadastre contas fixas, dívidas e entradas previstas.</p>'}</section>
+          ${S.pushed.length ? `<section class="card soft"><h3>💳 Empurrado pro cartão (depois do período)</h3>
+            ${S.pushed.map((e) => `<div class="hist-row push-row"><span>${esc(e.name)} <small>· fatura de ${M.monthName(e.fatKey).slice(0, 3).toLowerCase()}, vence ${M.shortDate(M.parse(e.date))}</small></span><span class="cx-r"><b>${brl(-e.cents)}</b><button class="link" data-action="cxUncard" data-kind="${e.kind}" data-id="${esc(e.id)}">voltar pra conta</button></span></div>`).join('')}
+            <p class="tiny">Se você usar ✏️ valor real nessa fatura e o valor do banco já incluir essas contas, volte elas pra conta aqui pra não contar duas vezes.</p>
+            <p class="tiny">Esse dinheiro não some: ele sai no vencimento da fatura. Veja "30 dias" ou "fim do mês" pra conferir se o mês que vem aguenta. Não pague só o mínimo da fatura: o rotativo é o juro mais caro que existe.</p></section>` : ''}
+          <section class="card"><h3>Entradas previstas</h3>
+            ${incs().length ? incs().map((r) => `<button class="w-row" data-action="incEdit" data-id="${esc(r.id)}"><span class="w-ico">💵</span><span class="tx-mid"><b>${esc(r.name)}</b><small>${r.once ? `só em ${M.shortDate(M.parse(r.date))}` : `todo dia ${r.day}`}</small></span><b>${brl(r.cents)}</b></button>`).join('')
+              : '<p class="empty">Ex.: salário dia 5, outra renda dia 15.</p>'}</section>
+          ${exps().length ? `<section class="card"><h3>Gastos previstos (avulsos)</h3>${exps().map((e) => `<button class="w-row" data-action="expEdit" data-id="${esc(e.id)}"><span class="w-ico">🗓️</span><span class="tx-mid"><b>${esc(e.name)}</b><small>${M.shortDate(M.parse(e.date))}</small></span><b>${brl(e.cents)}</b></button>`).join('')}</section>` : ''}
+          <p class="tiny">Entram aqui: contas fixas, parcelas de dívidas e faturas ainda não pagas (as atrasadas contam pra hoje), os gastos previstos e as entradas previstas. A fatura usa o que você lançou no cartão; toque em ✏️ valor real pra usar o valor do app do banco.</p>
+        </main>${X.nav('mais')}</div>`;
+    }
+    function vIncForm() {
+      const r = S.inc, isExp = r.type === 'exp';
+      const v = (c) => c ? (c / 100).toFixed(2).replace('.', ',') : '';
+      return `<div class="page form-page">
+        <header class="topbar"><button class="icon-btn" data-action="incBack">‹ Voltar</button><div class="who"><b>${r.id ? 'Editar' : 'Novo'} ${isExp ? 'gasto previsto' : 'entrada prevista'}</b></div></header>
+        <main class="content"><section class="card">
+          <label class="lbl" for="iname">${isExp ? 'O que vai pagar?' : 'De onde vem?'}</label><input class="field" id="iname" maxlength="40" value="${esc(r.name)}" placeholder="${isExp ? 'Ex.: Sinal do curso' : 'Ex.: Salário, Bolsa, Freela'}">
+          <label class="lbl" for="ival">Valor</label><input class="field money" id="ival" inputmode="decimal" placeholder="0,00" value="${v(r.cents)}">
+          ${isExp ? '' : `<label class="lbl">Repete?</label><div class="seg">${btns('incOnce', [['0', 'Todo mês'], ['1', 'Só uma vez']], r.once ? '1' : '0', '')}</div>`}
+          ${!isExp && !r.once ? `<label class="lbl" for="iday">Cai todo dia</label><select class="field" id="iday">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${r.day === i + 1 ? 'selected' : ''}>Dia ${i + 1}</option>`).join('')}</select>`
+            : `<label class="lbl" for="idate">Data</label><input class="field" id="idate" type="date" value="${esc(r.date || today())}">`}
+        </section>
+        <button class="btn primary wide big-save" data-action="incSave">Salvar</button>
+        ${r.id ? '<button class="btn danger-outline wide" data-action="incDel">Apagar</button>' : ''}</main></div>`;
+    }
+    function readInc() {
+      if (!S.inc) return; const g = (id) => document.getElementById(id);
+      if (g('iname')) S.inc.name = g('iname').value; if (g('ival')) S.inc.cents = M.parseBRL(g('ival').value);
+      if (g('iday')) S.inc.day = Number(g('iday').value); if (g('idate')) S.inc.date = g('idate').value;
+    }
+
     /* ---------- menu "Mais": todas as funções + busca + ajuda ---------- */
     const FEATURES = [
+      ['goCaixa2', '📅', 'Próximos dias', 'O dinheiro dá até a próxima entrada? Contas × entradas dia a dia', 'caixa fluxo previsao proximos dias falta sobra dinheiro da entrada salario dia 15 quinzena'],
       ['goRotina', '✅', 'Rotina do mês', 'Lembretes que se repetem: bancos, faturas, backup', 'rotina lembrete lembrar todo mes tarefa banco santander itau relacionamento checklist'],
       ['goContas', '🧾', 'Contas do mês', 'Checklist de aluguel, luz, água, faturas; marcar como paga', 'contas fixas checklist vencimento luz agua aluguel falta pagar'],
       ['goPlan', '📊', 'Orçamento', 'Esperado × real por categoria, entradas e gastos', 'planejar planejamento limite meta categoria esperado'],
@@ -1375,7 +1531,8 @@
       ['Como recebo lembrete das contas?', 'Contas do mês → Mandar pro Google Agenda. Ele avisa 3 dias antes e no dia, mesmo com o app fechado.'],
       ['Guardar na caixinha conta como gasto?', 'Não. A caixinha é só uma anotação de quanto você separou pra uma meta. O dinheiro de verdade fica onde você guardar.'],
       ['Como funciona a vontade de comprar?', 'Anote o que quer e o preço. Depois de 24h o app pergunta se ainda quer. Se desistir, o valor entra no "poupado" e pode ir pra uma caixinha.'],
-      ['Comprei no cartão e apareceu no mês errado?', 'Em Ajustes → Gastos no cartão, escolha: "Da fatura" conta no mês em que a fatura vence (parcela por parcela); "Da compra" conta no dia da compra, valor inteiro.'],
+      ['Compra no cartão conta em qual mês?', 'Nos gastos, no mês em que você comprou. Quando você marca a fatura como paga, o valor entra em "💸 Saiu da conta" no mês do pagamento. Uma coisa é o que você gastou; a outra é o dinheiro que saiu da conta.'],
+      ['Paguei uma parcela adiantada. Como marco?', 'Abra a dívida: em "Qual parcela?", escolha o mês da parcela que você pagou, coloque o valor e toque em Paguei. O gasto entra hoje.'],
       ['Como controlo Luz, Aluguel… dentro de Casa?', 'No planejamento, toque em "detalhar em itens". Depois, ao lançar um gasto em Casa, escolha o item (Luz, Aluguel…). O Orçamento mostra cada item: gasto × planejado.'],
       ['O app diz onde investir?', 'Não. O Gato investidor só faz contas e ensina o básico. A taxa Selic vem da API pública do Banco Central (o app só lê o número).'],
       ['Esqueci a senha. E agora?', 'Na tela da senha, toque em "Esqueci a senha" e use o código de recuperação que apareceu quando a senha foi criada.']
@@ -1466,9 +1623,14 @@
       const paid = debtPaidIn(d, key);
       const pct = Math.round(d.pagas / d.total * 100);
       const cards = wallets('cartao'), contas = wallets('conta');
-      const P = S.dp || { pay: d.pay || (d.wallet ? 'pix' : S.cur.prefs.lastPay || 'pix'), wallet: d.wallet || null };
+      const P = S.dp || { pay: d.pay || 'pix', wallet: d.wallet || null };
       S.dp = P;
       const hist = txs().filter((r) => r.debtId === d.id).sort((a, b) => b.date.localeCompare(a.date));
+      // meses com parcela ainda em aberto (atrasadas primeiro, depois as próximas)
+      const abertos = []; const left = d.total - d.pagas;
+      for (let k = debtStart(d), i = 0; abertos.length < Math.min(left, 8) && i < 120; k = M.addMonths(k, 1), i++) if (!debtPaidIn(d, k)) abertos.push(k);
+      if (!P.key || !abertos.includes(P.key)) P.key = abertos.find((k) => k >= key) || abertos[0];
+      const curPaid = !!paid;
       return `<div class="page form-page">
         <header class="topbar"><button class="icon-btn" data-action="dvBack">‹ Voltar</button>
           <div class="who"><b>${esc(d.emo || '💸')} ${esc(d.name)}</b><small>${esc(d.creditor || 'Dívida')}</small></div>
@@ -1479,12 +1641,17 @@
             <span class="sub">${d.pagas} de ${d.total} parcelas pagas · parcela ${brl(d.parcela)} · vence dia ${d.dueDay}</span>
           </section>
           <div class="bud-row ${pct >= 80 ? 'ok' : ''}"><div class="bud-bar big"><div style="width:${pct}%"></div></div><small class="bud-note">${pct}% pago</small></div>
-          ${d.quitada ? '' : paid ? `<p class="small center-t">Parcela de ${M.monthName(key)} paga ${['Hoje', 'Ontem'].includes(M.dayLabel(paid.date)) ? M.dayLabel(paid.date).toLowerCase() : 'em ' + M.shortDate(M.parse(paid.date))} ✓</p>` : `<section class="card"><h3>Pagar a parcela ${d.pagas + 1}/${d.total}</h3>
+          ${d.quitada || !abertos.length ? '' : `${curPaid ? `<p class="small center-t">Parcela de ${M.monthName(key)} paga ${paid.date ? (['Hoje', 'Ontem'].includes(M.dayLabel(paid.date)) ? M.dayLabel(paid.date).toLowerCase() : 'em ' + M.shortDate(M.parse(paid.date))) : ''} ✓</p>` : ''}
+            <section class="card"><h3>${curPaid ? 'Adiantar uma parcela' : `Pagar a parcela ${d.pagas + 1}/${d.total}`}</h3>
+              <label class="lbl">Qual parcela? <span class="tiny">(do vencimento)</span></label>
+              <div class="chips">${btns('dvkey', abertos.map((k) => [k, `${k < key ? '⚠️ ' : ''}dia ${d.dueDay} de ${M.monthName(k).slice(0, 3).toLowerCase()}/${k.slice(2, 4)}`]), P.key)}</div>
+              <label class="lbl" for="dvval">Quanto pagou?</label><input class="field money" id="dvval" inputmode="decimal" value="${((P.cents || d.parcela) / 100).toFixed(2).replace('.', ',')}">
+              <p class="tiny">Adiantou com desconto? Coloque o valor que saiu da conta. O gasto entra hoje.</p>
               <div class="chips">${btns('dvpay', M.PAYS.map((p) => [p.id, `${p.emo} ${p.nome}`]), P.pay)}</div>
               ${P.pay === 'credito' && cards.length ? `<div class="chips">${btns('dvwallet', cards.map((w) => [w.id, esc(w.name)]), P.wallet)}</div>` : ''}
               ${(P.pay === 'pix' || P.pay === 'debito') && contas.length ? `<div class="chips">${btns('dvwallet', contas.map((w) => [w.id, esc(w.name)]), P.wallet)}</div>` : ''}
             </section>
-            <button class="btn primary wide big-save" data-action="dvPagar">✓ Paguei a parcela (${brl(d.parcela)})</button>`}
+            <button class="btn primary wide big-save" data-action="dvPagar">✓ Paguei a parcela de ${M.monthName(P.key).toLowerCase()}</button>`}
           ${hist.length ? '<button class="btn wide" data-action="dvUndo">Desfazer a última parcela</button>' : ''}
           <section class="card"><h3>Negociações</h3>
             ${(d.negs || []).length ? (d.negs || []).slice().reverse().map((n) => `<div class="nego"><small>${new Date(n.date).toLocaleDateString('pt-BR')}</small><p>${esc(n.text)}</p></div>`).join('') : '<p class="empty">Anote aqui cada conversa: proposta, desconto, novo valor, protocolo…</p>'}
@@ -1694,6 +1861,7 @@
             <div><small>Já pago</small><b class="pos">${brl(pago)}</b></div>
           </section>
           <button class="btn primary wide add-top" data-action="newBill">＋ Nova conta fixa</button>
+          <button class="btn wide" data-action="goCaixa2">📅 O dinheiro dá? Ver os próximos dias</button>
           <p class="tiny">Contam só as contas que você paga (e a sua parte das divididas).</p>
           <section class="card"><h3>Checklist</h3>
             ${dl.length ? `<div class="tx-list">${dl.map(dueRow).join('')}</div><p class="tiny">Toque numa conta pra marcar como paga ou informar o valor que chegou.</p>`
@@ -2045,7 +2213,7 @@
         { const its = planItems(rec.dir, rec.cat, rec.date.slice(0, 7));
           const it = f.item === undefined ? itemOf(rec, its) : its.find((x) => nk(x.name) === nk(f.item));
           if (it) rec.item = it.name; else delete rec.item;
-          ['billId', 'billKey', 'debtId', 'debtN', 'subId', 'wishId'].forEach((k) => { if (f[k]) rec[k] = f[k]; }); }
+          ['billId', 'billKey', 'debtId', 'debtN', 'debtKey', 'subId', 'wishId'].forEach((k) => { if (f[k]) rec[k] = f[k]; }); }
         await put(rec);
         if (rec.dir === 'out') { S.cur.prefs.lastPay = rec.pay; S.cur.prefs.lastWallet = rec.wallet; await X.save(S.cur); }
         const wasEdit = !!f.id;
@@ -2055,8 +2223,8 @@
         if (wasEdit) { goBackTo(S.lancReturn); X.toast('Lançamento atualizado.'); return; }
         const r = reaction(rec);
         const ist = itemStatus(rec);
-        { const w = cardOf(rec); if (w && cardMode() === 'fatura') { const k = M.faturaOf(rec.date, w.closeDay, w.dueDay);
-          if (k !== rec.date.slice(0, 7)) setTimeout(() => X.toast(`💳 Vai contar em ${M.monthName(k).toLowerCase()}, na fatura do ${w.name}${rec.parcelas > 1 ? ' (uma parcela por mês)' : ''}.`), ist ? 4200 : 1800); } }
+        { const w = cardOf(rec); if (w) { const k = M.faturaOf(rec.date, w.closeDay, w.dueDay);
+          if (k !== rec.date.slice(0, 7)) setTimeout(() => X.toast(`💳 Entra nos gastos de ${M.monthName(rec.date.slice(0, 7)).toLowerCase()} e vai pra fatura de ${M.monthName(k).toLowerCase()} do ${w.name}.`), ist ? 4200 : 1800); } }
         if (ist && ist.it.cents) setTimeout(() => X.toast(`${ist.it.name}: ${brl(ist.real)} de ${brl(ist.it.cents)}${ist.real > ist.it.cents ? ` · passou ${brl(ist.real - ist.it.cents)}` : ` · sobram ${brl(ist.it.cents - ist.real)}`}`), 1800);
         if (S.lancReturn === 'wdetail') { X.go('wdetail'); X.toast(r.fala); return; }
         S.mood = r.mood; S.fala = r.fala; X.go('home');
@@ -2168,6 +2336,68 @@
         if (!r || !r.value) return;
         S.cur.prefs.limitGoal = M.parseBRL(r.text || '') || 0; await X.save(S.cur); X.render();
       },
+      goCaixa2() { if (S.view !== 'incform') S.cx2Return = S.view; X.go('caixa2'); },
+      cx2Back() { X.go(['home', 'mais', 'contas'].includes(S.cx2Return) ? S.cx2Return : 'home'); },
+      async cxCard(d) {
+        const cards = wallets('cartao'); if (!cards.length) return;
+        const rec = S.recs.find((x) => x.id === d.id); if (!rec) return;
+        const r = await X.modal({ title: `Pagar ${esc(rec.name)} no crédito?`, html: `<p>O valor sai do dia de hoje e vai pra data de vencimento da fatura.</p>
+            <p class="small">${d.kind === 'bill' ? 'Vale pra <b>todo mês</b> (ex.: Sky, Sinaf que debitam no cartão). ' : ''}Tem taxa? Algumas contas cobram pra pagar no cartão (boleto costuma ter). Se não tiver, deixe em branco.</p>`,
+          input: 'Taxa (opcional), ex.: 45,00', buttons: [X.CANCEL, ...cards.map((w) => ({ label: `💳 ${esc(w.name)}`, value: w.id, kind: 'primary' }))] });
+        if (!r || !r.value) return;
+        rec.cardPay = r.value; rec.cardFee = M.parseBRL(r.text || '') || 0; await put(rec); X.render();
+        const w = S.recs.find((x) => x.id === r.value);
+        X.toast(`Agora ${rec.name} vai pro ${w.name}.${rec.cardFee ? ` Taxa de ${brl(rec.cardFee)} somada.` : ''}`);
+      },
+      async cxUncard(d) {
+        const rec = S.recs.find((x) => x.id === d.id); if (!rec) return;
+        delete rec.cardPay; delete rec.cardFee; await put(rec); X.render(); X.toast(`${rec.name} voltou pra ser paga pela conta.`);
+      },
+      cxWin(d) { S.cxWin = d.v === 'fim' ? 'fim' : Number(d.v); X.render(); },
+      async cxSaldo() {
+        const r = await X.modal({ title: 'Quanto você tem hoje?', html: '<p>Some o saldo das suas contas (Nubank, Santander…), sem contar limite do cartão nem o que ainda vai entrar hoje.</p>', input: 'Ex.: 1.521,00',
+          buttons: [X.CANCEL, { label: 'Salvar', value: true, kind: 'primary' }] });
+        if (!r || !r.value) return;
+        const t = String(r.text || '').trim(); const neg = t.startsWith('-');
+        const c = M.parseBRL(t.replace('-', ''));
+        S.cur.prefs.caixa = { cents: neg ? -c : c, date: today() }; await X.save(S.cur); X.render();
+      },
+      incNew() { S.inc = { id: null, type: 'inc', name: '', cents: 0, day: 15, once: false, date: today() }; S.inc0 = JSON.stringify(S.inc); X.go('incform'); },
+      expNew() { S.inc = { id: null, type: 'exp', name: '', cents: 0, date: today() }; S.inc0 = JSON.stringify(S.inc); X.go('incform'); },
+      incEdit(d) { const r = S.recs.find((x) => x.id === d.id); if (!r) return; S.inc = { ...r }; S.inc0 = JSON.stringify(S.inc); X.go('incform'); },
+      expEdit(d) { const r = S.recs.find((x) => x.id === d.id); if (!r) return; S.inc = { ...r }; S.inc0 = JSON.stringify(S.inc); X.go('incform'); },
+      incOnce(d) { readInc(); S.inc.once = d.v === '1'; X.render(); },
+      async incBack() { readInc(); if (!(await leave(JSON.stringify(S.inc) !== S.inc0, 'aqui'))) return; S.inc = null; X.go('caixa2'); },
+      async incSave() {
+        readInc(); const r = S.inc;
+        if (!r.name.trim()) return X.toast('Dê um nome.');
+        if (!r.cents) return X.toast('Coloque o valor.');
+        const rec = r.type === 'exp' ? { id: r.id || Sec.uid(), type: 'exp', name: r.name.trim().slice(0, 40), cents: r.cents, date: r.date || today(), cardPay: r.cardPay || null, cardFee: r.cardFee || 0, createdAt: r.createdAt || new Date().toISOString() }
+          : { id: r.id || Sec.uid(), type: 'inc', name: r.name.trim().slice(0, 40), cents: r.cents, once: !!r.once, day: r.once ? null : r.day || 1, date: r.once ? r.date || today() : null, createdAt: r.createdAt || new Date().toISOString() };
+        await put(rec); S.inc = null; X.go('caixa2'); X.toast('Salvo.');
+      },
+      async incDel() {
+        const ok = await X.modal({ title: 'Apagar?', html: `<p>${esc(S.inc.name)}</p>`, buttons: [X.CANCEL, { label: 'Apagar', value: true, kind: 'danger' }] });
+        if (!ok) return; await del(S.inc.id); S.inc = null; X.go('caixa2');
+      },
+      async expDone(d) {
+        const e = S.recs.find((x) => x.id === d.id); if (!e) return;
+        const ok = await X.modal({ title: `Pagou ${esc(e.name)}?`, html: `<p>Sai da previsão. Quer lançar ${brl(e.cents)} como gasto agora?</p>`,
+          buttons: [X.CANCEL, { label: 'Só tirar da previsão', value: 'hide' }, { label: 'Lançar o gasto', value: 'tx', kind: 'primary' }] });
+        if (!ok) return;
+        e.done = true; await put(e);
+        if (ok === 'tx') { S.lancReturn = 'caixa2'; S.f = newForm('out'); S.f0 = null; S.f.cents = e.cents; S.f.desc = e.name; X.go('lancar'); } else X.render();
+      },
+      async fatVal(d) {
+        const w = S.recs.find((x) => x.id === d.id); if (!w) return;
+        const ov = S.recs.find((x) => x.type === 'fatval' && x.wallet === w.id && x.key === d.k);
+        const r = await X.modal({ title: `Fatura ${esc(w.name)}`, html: `<p>Qual o valor que aparece no app do banco? (fatura de ${M.monthName(d.k).toLowerCase()})</p>${ov ? '<p class="tiny">Deixe em branco pra voltar a usar o que você lançou.</p>' : ''}`, input: 'Ex.: 2.873,31',
+          buttons: [X.CANCEL, { label: 'Usar esse valor', value: true, kind: 'primary' }] });
+        if (!r || !r.value) return;
+        const c = M.parseBRL(r.text || '');
+        if (!c) { if (ov) await del(ov.id); } else await put({ id: (ov && ov.id) || Sec.uid(), type: 'fatval', wallet: w.id, key: d.k, cents: c, createdAt: new Date().toISOString() });
+        X.render();
+      },
       goRotina() { if (S.view !== 'rotform') S.rotReturn = S.view; X.go('rotina'); },
       rotBack() { X.go(['home', 'mais'].includes(S.rotReturn) ? S.rotReturn : 'home'); },
       rotNew() { S.rot = { id: null, name: '', group: '', day: null, once: false }; S.rot0 = JSON.stringify(S.rot); X.go('rotform'); },
@@ -2271,12 +2501,18 @@
       openDebt(d) { S.dv = d.id; S.dp = null; S.dvReturn = S.view; X.go('divida'); },
       dvBack() { S.dp = null; X.go(['home', 'contas'].includes(S.dvReturn) ? S.dvReturn : 'dividas'); },
       dvpay(d) { S.dp.pay = d.v; S.dp.wallet = null; if (d.v === 'credito') { const cs = wallets('cartao'); if (cs.length === 1) S.dp.wallet = cs[0].id; } X.render(); },
+      dvkey(d) { const v = document.getElementById('dvval'); if (v) S.dp.cents = M.parseBRL(v.value); S.dp.key = d.v; X.render(); },
       dvwallet(d) { S.dp.wallet = S.dp.wallet === d.v ? null : d.v; X.render(); },
       async dvPagar() {
         const d = S.recs.find((r) => r.id === S.dv); if (!d || d.quitada) return;
         const n = d.pagas + 1;
-        await put({ id: Sec.uid(), type: 'tx', dir: 'out', cents: d.parcela, cat: 'dividas', pay: S.dp.pay, wallet: S.dp.wallet || null, ess: true, parcelas: 1,
-          desc: `${d.name} · parcela ${n}/${d.total}`, date: today(), debtId: d.id, debtN: n, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+        const vEl = document.getElementById('dvval'); const cents = (vEl && M.parseBRL(vEl.value)) || d.parcela;
+        const tk = S.dp.key || M.mkey(new Date());
+        const adiant = tk > M.mkey(new Date());
+        await put({ id: Sec.uid(), type: 'tx', dir: 'out', cents, cat: 'dividas', pay: S.dp.pay, wallet: S.dp.wallet || null, ess: true, parcelas: 1,
+          desc: `${d.name} · parcela ${n}/${d.total}${adiant ? ` (adiantada, venc. ${M.monthName(tk).slice(0, 3).toLowerCase()}/${tk.slice(2, 4)})` : ''}`, date: today(), debtId: d.id, debtN: n, debtKey: tk,
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+        S.dp.key = null; S.dp.cents = null;
         const upd = { ...d, pagas: n, quitada: n >= d.total, pay: S.dp.pay, wallet: S.dp.wallet || null, saldo: d.saldo ? Math.max(0, d.saldo - d.parcela) : d.saldo };
         if (upd.quitada) upd.quitadaEm = today();
         await put(upd);
@@ -2455,6 +2691,7 @@
         S.bp = { bill: b.id, key: d.k || M.mkey(S.month), pay: pr.lastPay || null, wallet: pr.lastPay && pr.lastPay !== 'dinheiro' ? pr.lastWallet || null : null };
         const w = S.recs.find((r) => r.id === S.bp.wallet);
         if (w && ((S.bp.pay === 'credito') !== (w.kind === 'cartao'))) S.bp.wallet = null;
+        if (b.cardPay && S.recs.find((r) => r.id === b.cardPay)) { S.bp.pay = 'credito'; S.bp.wallet = b.cardPay; }
         S.bpVal = null;
         X.go('billpay');
       },
@@ -2553,7 +2790,7 @@
             if (paidAlready) startKey = M.addMonths(nowKey, 1);
           }
         }
-        const rec = { id: b.id || 'b-' + Sec.uid(), type: 'bill', name: b.name.trim().slice(0, 30), emo: b.emo || '🧾', kind: b.kind, cents: b.cents,
+        const rec = { id: b.id || 'b-' + Sec.uid(), type: 'bill', name: b.name.trim().slice(0, 30), emo: b.emo || '🧾', kind: b.kind, cents: b.cents, cardPay: b.cardPay || null, cardFee: b.cardFee || 0,
           dueDay: b.dueDay, cat: b.cat || 'casa', ess: !!b.ess, startKey, archived: false, createdAt: b.createdAt || new Date().toISOString(),
           payer: b.payer || 'eu', payerName: b.payer && b.payer !== 'eu' ? (b.payerName || '').trim().slice(0, 20) || 'Outra pessoa' : '', share: b.payer === 'dividido' ? (b.share || 50) : null };
         await put(rec);
@@ -2741,7 +2978,7 @@
     function back() {
       const map = { lancar: 'lancBack', wallet: 'wBack', catform: 'cBack', wdetail: 'wdBack', cardprev: 'cpBack', billform: 'bBack', billpay: 'bpBack', planedit: 'peBack',
         subform: 'uBack', assinaturas: 'subsBack', divida: 'dvBack', debtform: 'dBack', relatorio: 'repBack',
-        caixinhas: 'cxBack', caixa: 'gBack', caixaform: 'gfBack', vontades: 'vtBack', investir: 'invBack', rotina: 'rotBack', rotform: 'rotFBack' };
+        caixinhas: 'cxBack', caixa: 'gBack', caixaform: 'gfBack', vontades: 'vtBack', investir: 'invBack', rotina: 'rotBack', rotform: 'rotFBack', caixa2: 'cx2Back', incform: 'incBack' };
       if (S.view === 'dividas') { X.go('home'); return true; }
       if (S.view === 'contas' || S.view === 'orcamento') { X.go('home'); return true; }
       if (S.view === 'resumo') { X.go('extrato'); return true; }
@@ -2753,7 +2990,7 @@
       reload, home, moodOnEnter, back, settingsCats, state,
       views: { lancar: vLancar, extrato: vExtrato, carteira: vCarteira, wallet: vWallet, wdetail: vWDetail, catform: vCatForm, cardprev: vPrev,
         contas: vContas, billform: vBillForm, billpay: vBillPay, orcamento: vOrcamento, planedit: vPlanEdit,
-        resumo: vResumo, assinaturas: vSubs, subform: vSubForm, dividas: vDividas, divida: vDivida, debtform: vDebtForm, relatorio: vRelatorio, mais: vMais, caixinhas: vCaixinhas, caixa: vCaixa, caixaform: vCaixaForm, vontades: vVontades, investir: vInvestir, rotina: vRotina, rotform: vRotForm },
+        resumo: vResumo, assinaturas: vSubs, subform: vSubForm, dividas: vDividas, divida: vDivida, debtform: vDebtForm, relatorio: vRelatorio, mais: vMais, caixinhas: vCaixinhas, caixa: vCaixa, caixaform: vCaixaForm, vontades: vVontades, investir: vInvestir, rotina: vRotina, rotform: vRotForm, caixa2: vCaixa2, incform: vIncForm },
       actions,
       onInput(e) { if (e.target.id === 'fdesc' && S.f) S.f.desc = e.target.value; if (e.target.id === 'busca') filterMais(e.target.value); },
       onChange(e) { if (e.target.id === 'fdate' && S.f && e.target.value) { readF(); S.f.date = e.target.value; X.render(); } }
