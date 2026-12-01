@@ -4,6 +4,10 @@ App de finanças da casa (perfis "Mãe" e "Eu"), em português, salvo só no cel
 Sem servidor, sem login de banco, sem conexão com banco. Backup por arquivo JSON.
 
 ## Onde paramos
+**Versão 1.2.0:**
+- **Rotina do mês** (`rot` + `rotdone` por mês): lembretes que se repetem todo mês ou "uma vez só", com grupo e dia; card no Início com progresso e atrasados; modelos prontos (relacionamento com bancos, rotina da casa); exporta .ics mensal.
+- **Limite dos cartões**: campo no cartão, histórico de aumentos (`limitHist`), limite total e meta na Carteira.
+
 **Versão 1.1.0:**
 - **Itens do planejamento viram subcategorias:** ao lançar em uma categoria que tem itens no plano (ex.: Casa → Aluguel, Luz), aparecem chips "De qual item?". O lançamento guarda `item` (nome). O Orçamento mostra real × planejado por item + "Sem item". Lançamentos antigos casam pela descrição. Pagar conta fixa casa o item pelo nome da conta. Extrato filtra por item.
 - **Cartão conta no mês da fatura** (padrão; Ajustes → Gastos no cartão → Da fatura / Da compra). `txIn(key)` gera uma entrada virtual por parcela no mês da fatura (`parcelaN`, `viaFatura`). Usado no início, extrato, orçamento, resumo e relatório.

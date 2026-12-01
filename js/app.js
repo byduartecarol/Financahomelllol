@@ -1,7 +1,7 @@
 /* Finanças da Casa — Fase 1, Etapa 1.1
    Perfis estilo Netflix, senha opcional, recuperação, ajustes por perfil, mascotes animados e backup. */
 (function () {
-  const APP_VERSION = '1.1.0 (itens)';
+  const APP_VERSION = '1.2.0 (rotina)';
   const $app = document.getElementById('app');
 
   const DEFAULT_PROFILES = [
@@ -600,7 +600,7 @@
     if (!ok) return;
     // Backup de outro perfil: gera ids novos (pra não colidir) e mantém os vínculos gasto -> conta/cartão
     const idMap = {};
-    const REFS = ['wallet', 'bill', 'billId', 'txId', 'cat', 'goalId', 'wishId'];
+    const REFS = ['wallet', 'bill', 'billId', 'txId', 'cat', 'goalId', 'wishId', 'rotId'];
     const recs = data.records.filter((r) => r && typeof r === 'object')
       .map((r) => {
         const id = otherProfile || !r.id ? (String(r.id || '').startsWith('c-') ? 'c-' : '') + Sec.uid() : String(r.id);

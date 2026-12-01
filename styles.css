@@ -549,3 +549,16 @@ button.bud-row { display: block; width: 100%; background: none; border: 0; borde
 .sub-item.near > small { color: #b4651c; font-weight: 600; }
 .sub-item.low .bud-bar.sm > span { background: #e39a3c; }
 .sub-item.loose .si-top { color: var(--muted); }
+
+/* ===== 1.2.0: rotina do mês e limite dos cartões ===== */
+.rot-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.rot-row:first-of-type { border-top: 0; }
+.rot-check { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 10px; border: 2px solid var(--line); background: var(--card, #fff); color: #fff; font-size: 1.1rem; font-weight: 700; cursor: pointer; }
+.rot-row.ok .rot-check { background: var(--pri); border-color: var(--pri); }
+.rot-row.late .rot-check { border-color: var(--danger); }
+.rot-txt { flex: 1; text-align: left; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; }
+.rot-txt span { display: block; }
+.rot-txt small { color: var(--muted); }
+.rot-row.ok .rot-txt span { text-decoration: line-through; color: var(--muted); }
+.rot-row.late .rot-txt small { color: var(--danger); font-weight: 600; }
+.lim-box { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 10px; }

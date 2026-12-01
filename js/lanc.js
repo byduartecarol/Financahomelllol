@@ -452,6 +452,13 @@
         <div class="quick-links"><button class="btn" data-action="goResumo">📈 Resumo e gráficos</button><button class="btn" data-action="goDividas">💸 Dívidas${debts().length ? ` (${debts().length})` : ''}</button>
           ${subs().length ? '' : '<button class="btn" data-action="goSubs">📺 Assinaturas</button>'}<button class="btn" data-action="goRelatorio">🖨️ Relatório do mês</button>
           <button class="btn" data-action="goCaixinhas">🐷 Caixinhas${goals().length ? ` (${goals().length})` : ''}</button><button class="btn" data-action="goVontades">🛒 Vontade de comprar</button></div>
+        ${(() => { const key = M.mkey(new Date()); const l = rotActive(key); if (!l.length) return '';
+          const dn = l.filter((r) => rotDone(r, key)).length; const d = new Date().getDate();
+          const und = l.filter((r) => !rotDone(r, key)).sort((a, b) => (a.day || 99) - (b.day || 99));
+          const next = und.find((r) => rotLate(r, key)) || und.find((r) => r.day && r.day >= d) || und[0];
+          const late = l.filter((r) => rotLate(r, key)).length;
+          return `<section class="card"><button class="plan-btn" data-action="goRotina"><b>✅ Rotina do mês: ${dn} de ${l.length}${late ? ` · <span class="neg">${late} atrasado(s)</span>` : ''}</b>
+            <small class="bud-note">${next ? `Próximo: ${esc(next.name)}${next.day ? ` (até dia ${next.day})` : ''}` : 'Tudo feito este mês 🎉'}</small></button></section>`; })()}
         ${(() => { const rw = readyWishes(); if (!rw.length) return '';
           return `<section class="card wish-banner"><button class="plan-btn" data-action="goVontades"><b>🛒 Passaram 24h: ${esc(rw[0].name)}${rw.length > 1 ? ` e mais ${rw.length - 1}` : ''}</b>
             <small class="bud-note">Ainda quer? Toque pra decidir.</small></button></section>`; })()}
@@ -628,7 +635,7 @@
       const row = (w) => `<button class="w-row" data-action="openWallet" data-id="${esc(w.id)}">
         <span class="w-ico" aria-hidden="true">${w.kind === 'cartao' ? '💳' : '🏦'}</span>
         <span class="tx-mid"><b>${esc(w.name)}</b><small>${w.kind === 'cartao'
-          ? (() => { const f = nextFatura(w); return f ? `${fatLabel(f.key)}: ${brl(f.total)} · ${f.st.label.toLowerCase()}` : `Fecha dia ${w.closeDay} · vence dia ${w.dueDay}`; })()
+          ? (() => { const f = nextFatura(w); return f ? `${fatLabel(f.key)}: ${brl(f.total)} · ${f.st.label.toLowerCase()}` : `Fecha dia ${w.closeDay} · vence dia ${w.dueDay}`; })() + (w.limit ? ` · limite ${brl(w.limit)}` : '')
           : `Conta${used(w.id) ? ` · saiu ${brl(used(w.id))} no mês` : ''}`}</small></span>
         <span class="chev" aria-hidden="true">›</span></button>`;
       const contas = wallets('conta'), cards = wallets('cartao');
@@ -643,6 +650,13 @@
 </section>
           <section class="card"><h3>Cartões de crédito</h3>
             ${cards.length ? cards.map(row).join('') : '<p class="empty">Nenhum cartão ainda.</p>'}
+            ${(() => { const wl = cards.filter((w) => w.limit); if (!wl.length) return '';
+              const tot = wl.reduce((a, w) => a + w.limit, 0), meta = S.cur.prefs.limitGoal || 0;
+              const ups = wl.flatMap((w) => (w.limitHist || []).slice(1).map((h, i) => ({ w, h, prev: w.limitHist[i] }))).filter((u) => u.h.cents > u.prev.cents).sort((a, b) => b.h.date.localeCompare(a.h.date));
+              return `<div class="lim-box"><div class="bud-top"><span><b>Limite total</b> <small>(${wl.length} de ${cards.length} cartões)</small></span><b>${brl(tot)}</b></div>
+                ${meta ? `<div class="bud-row ${tot >= meta ? 'ok' : ''}"><div class="bud-bar"><div style="width:${Math.min(100, Math.round(tot / meta * 100))}%"></div></div></div><small class="bud-note">Meta: ${brl(meta)} · ${tot >= meta ? 'bateu! 🎉' : `faltam ${brl(meta - tot)}`}</small>` : ''}
+                ${ups.length ? `<small class="bud-note">Último aumento: ${esc(ups[0].w.name)} +${brl(ups[0].h.cents - ups[0].prev.cents)} em ${M.shortDate(M.parse(ups[0].h.date))}</small>` : ''}
+                <button class="link" data-action="limGoal">${meta ? 'mudar meta de limite' : '🎯 definir uma meta de limite'}</button></div>`; })()}
 </section>
           <section class="card"><h3>Formas de pagamento <span class="tiny">· ${X.monthLabel(S.month).split(' de ')[0].toLowerCase()}</span></h3>
             ${M.PAYS.map((p) => `<button class="w-row" data-action="payGo" data-v="${p.id}"><span class="w-ico" aria-hidden="true">${p.emo}</span>
@@ -670,7 +684,10 @@
                 <div><label class="lbl" for="wclose">Fecha no</label>${sel('wclose', w.closeDay)}</div>
                 <div><label class="lbl" for="wdue">Vence no</label>${sel('wdue', w.dueDay)}</div>
               </div>
-              <p class="tiny">Compras feitas depois do fechamento entram na fatura seguinte. A fatura completa chega na etapa 3.</p>` : ''}
+              <label class="lbl" for="wlimit">Limite do cartão <span class="tiny">(opcional)</span></label>
+              <input class="field money" id="wlimit" inputmode="decimal" placeholder="Ex.: 4.300,00" value="${w.limit ? (w.limit / 100).toFixed(2).replace('.', ',') : ''}">
+              <p class="tiny">Quando o banco aumentar, é só mudar aqui: o app guarda o histórico.</p>
+              <p class="tiny">Compras feitas depois do fechamento entram na fatura seguinte.</p>` : ''}
           </section>
           <button class="btn primary wide big-save" data-action="wsave">Salvar</button>
           ${w.id ? '<button class="btn danger-outline wide" data-action="wdel">Apagar</button>' : ''}
@@ -1237,8 +1254,104 @@
       const b = document.getElementById('smen'); if (b) S.sim.mensal = M.parseBRL(b.value);
     }
 
+    /* ---------- rotina do mês (lembretes que se repetem todo mês) ---------- */
+    const rots = () => S.recs.filter((r) => r.type === 'rot').sort((a, b) => (a.group || '').localeCompare(b.group || '', 'pt-BR') || (a.day || 99) - (b.day || 99) || String(a.createdAt).localeCompare(String(b.createdAt)));
+    const rotDone = (r, key) => S.recs.find((x) => x.type === 'rotdone' && x.rotId === r.id && (r.once || x.key === key));
+    const rotActive = (key) => rots().filter((r) => !r.once || !rotDone(r, key) || (rotDone(r, key) || {}).key === key);
+    // atrasado: passou do dia e não foi feito (não conta se o lembrete foi criado depois do dia, neste mês)
+    const rotLate = (r, key) => {
+      const now = new Date(); if (!r.day || rotDone(r, key) || r.day >= now.getDate()) return false;
+      const c = new Date(r.createdAt || 0); return !(M.mkey(c) === key && c.getDate() > r.day);
+    };
+    const ROT_MODELOS = {
+      bancos: { nome: '🏦 Relacionamento com bancos', itens: [
+        ['Santander', 'Transferir do Nubank o valor da fatura + conta de consumo', 3, false],
+        ['Santander', 'Pagar 1 conta de consumo pelo app Santander', 10, false],
+        ['Santander', 'Conferir se a fatura está em débito automático e tem saldo', null, false],
+        ['Santander', 'Usar o cartão Santander nas compras que já ia fazer (sem gastar a mais)', null, false],
+        ['Itaú', 'Pagar a fatura pela conta Itaú', null, false],
+        ['Itaú', 'Usar o cartão Itaú nas compras que já ia fazer', null, false],
+        ['Todos', 'Pagar todas as faturas INTEIRAS (nunca o mínimo)', null, false],
+        ['Todos', 'Atualizar a renda no Santander, Itaú e Banco do Brasil', null, true],
+        ['Todos', 'Ativar o Open Finance (Nubank → Santander e Itaú)', null, true],
+        ['Itaú', 'Ativar o aumento automático de limite no app', null, true],
+        ['Leroy', 'Confirmar se a anuidade de R$ 39,99 é por mês ou por ano', null, true],
+        ['Leroy', 'Ligar pra negociar a anuidade (se recusarem, avaliar cancelar)', null, true],
+        ['Todos', 'Anotar no app se algum limite subiu (Carteira → cartão)', null, false]] },
+      casa: { nome: '🏠 Rotina da casa', itens: [
+        ['Casa', 'Conferir as contas do mês no app', 5, false],
+        ['Casa', 'Revisar o orçamento: quanto sobrou em cada categoria', 25, false],
+        ['Casa', 'Guardar um valor na caixinha', null, false],
+        ['App', 'Fazer backup do app', 28, false]] }
+    };
+    function vRotina() {
+      const key = M.mkey(new Date());
+      const list = rotActive(key);
+      const done = list.filter((r) => rotDone(r, key)).length;
+      const first = {}; list.forEach((r) => { const g = r.group || 'Geral'; if (!first[g] || String(r.createdAt) < first[g]) first[g] = String(r.createdAt); });
+      const groups = Object.keys(first).sort((a, b) => first[a].localeCompare(first[b]));
+      const p = list.length ? Math.round(done / list.length * 100) : 0;
+      const row = (r) => {
+        const ok = !!rotDone(r, key);
+        const late = rotLate(r, key);
+        return `<div class="rot-row ${ok ? 'ok' : ''} ${late ? 'late' : ''}"><button class="rot-check" data-action="rotToggle" data-id="${esc(r.id)}" aria-pressed="${ok}" aria-label="${ok ? 'Desmarcar' : 'Marcar como feito'}">${ok ? '✓' : ''}</button>
+          <button class="rot-txt" data-action="rotEdit" data-id="${esc(r.id)}"><span>${esc(r.name)}</span><small>${r.once ? 'uma vez só' : 'todo mês'}${r.day ? ` · até dia ${r.day}` : ''}${late ? ' · atrasado' : ''}</small></button></div>`;
+      };
+      return `<div class="page">
+        <header class="topbar"><button class="icon-btn" data-action="rotBack">‹ Voltar</button><div class="who"><small>Lembretes que se repetem</small><b>Rotina do mês</b></div></header>
+        <main class="content">
+          <section class="card total"><span>${M.monthName(key)}</span><strong>${done} de ${list.length}</strong>
+            <span class="sub">${list.length ? `${p}% feito${p === 100 ? ' 🎉' : ''}` : 'Nada na rotina ainda'}</span>
+            ${list.length ? `<div class="bud-row ${p === 100 ? 'ok' : ''}"><div class="bud-bar"><div style="width:${p}%"></div></div></div>` : ''}</section>
+          <button class="btn primary wide add-top" data-action="rotNew">＋ Novo lembrete</button>
+          ${groups.map((g) => `<section class="card"><h3>${esc(g)}</h3>${list.filter((r) => (r.group || 'Geral') === g).map(row).join('')}</section>`).join('')}
+          <section class="card soft"><h3>Modelos prontos</h3><p class="small">Toque pra adicionar de uma vez. Depois dá pra editar ou apagar cada item.</p>
+            ${Object.entries(ROT_MODELOS).map(([k, m]) => `<button class="btn wide" data-action="rotModelo" data-v="${k}">${m.nome}&nbsp;<small>(${m.itens.length} itens)</small></button>`).join('')}</section>
+          <p class="tiny">Todo dia 1º a lista recomeça desmarcada. Itens "uma vez só" somem depois de feitos. Pra aviso no celular, use 📅 abaixo.</p>
+          ${list.some((r) => r.day && !r.once) ? '<button class="btn wide" data-action="rotIcs">📅 Mandar os lembretes com dia pro Google Agenda</button>' : ''}
+        </main>${X.nav('mais')}</div>`;
+    }
+    function vRotForm() {
+      const r = S.rot;
+      const groups = [...new Set(['Santander', 'Itaú', 'Nubank', 'Casa', ...rots().map((x) => x.group).filter(Boolean)])];
+      return `<div class="page form-page">
+        <header class="topbar"><button class="icon-btn" data-action="rotFBack">‹ Voltar</button><div class="who"><b>${r.id ? 'Editar' : 'Novo'} lembrete</b></div></header>
+        <main class="content"><section class="card">
+          <label class="lbl" for="rname">O que fazer?</label><input class="field" id="rname" maxlength="80" value="${esc(r.name)}" placeholder="Ex.: Pagar a conta de luz pelo Santander">
+          <label class="lbl" for="rgroup">Grupo</label><input class="field" id="rgroup" maxlength="20" value="${esc(r.group || '')}" placeholder="Ex.: Santander">
+          <div class="chips sugs">${groups.map((g) => `<button class="chip sm ${r.group === g ? 'on' : ''}" data-action="rotGroup" data-v="${esc(g)}">${esc(g)}</button>`).join('')}</div>
+          <label class="lbl" for="rday">Até que dia? <span class="tiny">(opcional)</span></label>
+          <select class="field" id="rday"><option value="">Sem dia certo</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${r.day === i + 1 ? 'selected' : ''}>Dia ${i + 1}</option>`).join('')}</select>
+          <label class="lbl">Repete?</label><div class="seg">${btns('rotOnce', [['0', 'Todo mês'], ['1', 'Uma vez só']], r.once ? '1' : '0', '')}</div>
+        </section>
+        <button class="btn primary wide big-save" data-action="rotSave">Salvar</button>
+        ${r.id ? '<button class="btn danger-outline wide" data-action="rotDel">Apagar</button>' : ''}</main></div>`;
+    }
+    function readRot() {
+      if (!S.rot) return;
+      const g = (id) => document.getElementById(id);
+      if (g('rname')) S.rot.name = g('rname').value;
+      if (g('rgroup')) S.rot.group = g('rgroup').value.trim();
+      if (g('rday')) S.rot.day = Number(g('rday').value) || null;
+    }
+    function rotIcsText() {
+      const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Financas da Casa//PT-BR'];
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+      const escI = (t) => String(t).replace(/\\/g, '\\\\').replace(/[,;]/g, (m) => '\\' + m).replace(/\n/g, '\\n');
+      const now = new Date();
+      rots().filter((r) => r.day && !r.once).forEach((r) => {
+        const d = Math.min(r.day, 28); const pad = (n) => String(n).padStart(2, '0');
+        const ds = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(d)}`;
+        L.push('BEGIN:VEVENT', `UID:rot-${r.id}@financas-da-casa`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${ds}`, 'RRULE:FREQ=MONTHLY',
+          `SUMMARY:${escI(`${r.group ? r.group + ': ' : ''}${r.name}`)}`, 'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escI(r.name)}`, 'TRIGGER:-PT15H', 'END:VALARM', 'END:VEVENT');
+      });
+      L.push('END:VCALENDAR');
+      return L.map((l) => l.length > 74 ? l.match(/.{1,74}/g).join('\r\n ') : l).join('\r\n') + '\r\n';
+    }
+
     /* ---------- menu "Mais": todas as funções + busca + ajuda ---------- */
     const FEATURES = [
+      ['goRotina', '✅', 'Rotina do mês', 'Lembretes que se repetem: bancos, faturas, backup', 'rotina lembrete lembrar todo mes tarefa banco santander itau relacionamento checklist'],
       ['goContas', '🧾', 'Contas do mês', 'Checklist de aluguel, luz, água, faturas; marcar como paga', 'contas fixas checklist vencimento luz agua aluguel falta pagar'],
       ['goPlan', '📊', 'Orçamento', 'Esperado × real por categoria, entradas e gastos', 'planejar planejamento limite meta categoria esperado'],
       ['goResumo', '📈', 'Resumo e gráficos', 'Rosca por categoria, mês a mês, contas em dia', 'grafico pizza rosca resumo historico comparacao'],
@@ -1849,6 +1962,7 @@
       const c = document.getElementById('wclose'), d = document.getElementById('wdue');
       if (c) S.w.closeDay = Number(c.value);
       if (d) S.w.dueDay = Number(d.value);
+      const lm = document.getElementById('wlimit'); if (lm) S.w.limit = M.parseBRL(lm.value) || null;
     }
     function readF() {
       const d = document.getElementById('fdesc');
@@ -2048,6 +2162,55 @@
         if (!(v > 0 && v < 100)) return X.toast('Digite só o número, tipo 13,75.');
         S.cur.prefs.taxa = { selic: v, data: today(), fonte: 'manual', checkedAt: new Date().toISOString() };
         await X.save(S.cur); X.render(); X.toast('Taxa guardada.');
+      },
+      async limGoal() {
+        const r = await X.modal({ title: 'Meta de limite total', html: '<p>Somando todos os cartões. Ex.: 25.000,00</p>', input: 'Ex.: 25.000,00', buttons: [X.CANCEL, { label: 'Salvar', value: true, kind: 'primary' }] });
+        if (!r || !r.value) return;
+        S.cur.prefs.limitGoal = M.parseBRL(r.text || '') || 0; await X.save(S.cur); X.render();
+      },
+      goRotina() { if (S.view !== 'rotform') S.rotReturn = S.view; X.go('rotina'); },
+      rotBack() { X.go(['home', 'mais'].includes(S.rotReturn) ? S.rotReturn : 'home'); },
+      rotNew() { S.rot = { id: null, name: '', group: '', day: null, once: false }; S.rot0 = JSON.stringify(S.rot); X.go('rotform'); },
+      rotEdit(d) { const r = S.recs.find((x) => x.id === d.id); if (!r) return; S.rot = { ...r }; S.rot0 = JSON.stringify(S.rot); X.go('rotform'); },
+      rotGroup(d) { readRot(); S.rot.group = d.v; X.render(); },
+      rotOnce(d) { readRot(); S.rot.once = d.v === '1'; X.render(); },
+      async rotFBack() { readRot(); if (!(await leave(JSON.stringify(S.rot) !== S.rot0, 'neste lembrete'))) return; S.rot = null; X.go('rotina'); },
+      async rotSave() {
+        readRot(); const r = S.rot;
+        if (!r.name.trim()) return X.toast('Escreva o que fazer.');
+        await put({ id: r.id || Sec.uid(), type: 'rot', name: r.name.trim().slice(0, 80), group: (r.group || '').slice(0, 20), day: r.day || null, once: !!r.once, createdAt: r.createdAt || new Date().toISOString() });
+        S.rot = null; X.go('rotina'); X.toast('Lembrete salvo.');
+      },
+      async rotDel() {
+        const ok = await X.modal({ title: 'Apagar lembrete?', html: `<p>${esc(S.rot.name)}</p>`, buttons: [X.CANCEL, { label: 'Apagar', value: true, kind: 'danger' }] });
+        if (!ok) return;
+        for (const x of S.recs.filter((x) => x.type === 'rotdone' && x.rotId === S.rot.id)) await del(x.id);
+        await del(S.rot.id); S.rot = null; X.go('rotina');
+      },
+      async rotToggle(d) {
+        const r = S.recs.find((x) => x.id === d.id); if (!r) return;
+        const key = M.mkey(new Date()); const dn = rotDone(r, key);
+        if (dn) await del(dn.id); else await put({ id: Sec.uid(), type: 'rotdone', rotId: r.id, key, date: today(), createdAt: new Date().toISOString() });
+        const l = rotActive(key); X.render();
+        if (!dn && l.length && l.every((x) => rotDone(x, key))) { X.celebrate(); X.toast('Rotina do mês completa! 🎉'); }
+      },
+      async rotModelo(d) {
+        const m = ROT_MODELOS[d.v]; if (!m) return;
+        const have = new Set(rots().map((r) => nk(r.name)));
+        const novos = m.itens.filter(([, n]) => !have.has(nk(n)));
+        if (!novos.length) return X.toast('Esse modelo já está todo na sua rotina.');
+        const ok = await X.modal({ title: `Adicionar ${m.nome}?`, html: `<p>${novos.length} lembrete(s). Depois você edita ou apaga o que não servir.</p>`, buttons: [X.CANCEL, { label: 'Adicionar', value: true, kind: 'primary' }] });
+        if (!ok) return;
+        let i = 0;
+        for (const [g, n, day, once] of novos) await put({ id: Sec.uid(), type: 'rot', name: n, group: g, day, once, createdAt: new Date(Date.now() + i++).toISOString() });
+        X.render(); X.toast(`${novos.length} lembrete(s) adicionados.`);
+      },
+      async rotIcs() {
+        const file = new File([rotIcsText()], 'rotina-do-mes.ics', { type: 'text/calendar' });
+        let shared = false;
+        if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: 'Rotina do mês' }); shared = true; } catch (e) { if (e.name === 'AbortError') return; } }
+        if (!shared) { const url = URL.createObjectURL(file); const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000); }
+        await X.modal({ title: 'Lembretes criados', html: '<p>Abra o arquivo <b>.ics</b> com o <b>Google Agenda</b> e salve. Cada lembrete repete todo mês e avisa na véspera.</p><p class="tiny">Dia 29, 30 ou 31 vira dia 28 na agenda, pra não pular fevereiro.</p>', buttons: [{ label: 'Entendi', value: true, kind: 'primary' }] });
       },
       goVontades() { S.vtReturn = S.view; X.go('vontades'); },
       vtBack() { S.wf = null; X.go(['home', 'mais'].includes(S.vtReturn) ? S.vtReturn : 'home'); },
@@ -2543,6 +2706,12 @@
         const rec = { id: w.id || Sec.uid(), type: 'wallet', kind: w.kind, name: w.name.trim().slice(0, 30),
           closeDay: w.kind === 'cartao' ? w.closeDay : null, dueDay: w.kind === 'cartao' ? w.dueDay : null,
           createdAt: w.createdAt || new Date().toISOString() };
+        if (w.kind === 'cartao') {
+          const old = w.id ? S.recs.find((x) => x.id === w.id) : null;
+          rec.limit = w.limit || null; rec.limitHist = (old && old.limitHist) || [];
+          if (rec.limit && (!old || old.limit !== rec.limit)) rec.limitHist = [...rec.limitHist, { date: today(), cents: rec.limit }];
+          if (old && old.limit && rec.limit > old.limit) setTimeout(() => X.toast(`🎉 Limite subiu ${brl(rec.limit - old.limit)}!`), 900);
+        }
         await put(rec);
         S.w = null;
         if (S.wReturn === 'lancar' && S.f) {
@@ -2572,7 +2741,7 @@
     function back() {
       const map = { lancar: 'lancBack', wallet: 'wBack', catform: 'cBack', wdetail: 'wdBack', cardprev: 'cpBack', billform: 'bBack', billpay: 'bpBack', planedit: 'peBack',
         subform: 'uBack', assinaturas: 'subsBack', divida: 'dvBack', debtform: 'dBack', relatorio: 'repBack',
-        caixinhas: 'cxBack', caixa: 'gBack', caixaform: 'gfBack', vontades: 'vtBack', investir: 'invBack' };
+        caixinhas: 'cxBack', caixa: 'gBack', caixaform: 'gfBack', vontades: 'vtBack', investir: 'invBack', rotina: 'rotBack', rotform: 'rotFBack' };
       if (S.view === 'dividas') { X.go('home'); return true; }
       if (S.view === 'contas' || S.view === 'orcamento') { X.go('home'); return true; }
       if (S.view === 'resumo') { X.go('extrato'); return true; }
@@ -2584,7 +2753,7 @@
       reload, home, moodOnEnter, back, settingsCats, state,
       views: { lancar: vLancar, extrato: vExtrato, carteira: vCarteira, wallet: vWallet, wdetail: vWDetail, catform: vCatForm, cardprev: vPrev,
         contas: vContas, billform: vBillForm, billpay: vBillPay, orcamento: vOrcamento, planedit: vPlanEdit,
-        resumo: vResumo, assinaturas: vSubs, subform: vSubForm, dividas: vDividas, divida: vDivida, debtform: vDebtForm, relatorio: vRelatorio, mais: vMais, caixinhas: vCaixinhas, caixa: vCaixa, caixaform: vCaixaForm, vontades: vVontades, investir: vInvestir },
+        resumo: vResumo, assinaturas: vSubs, subform: vSubForm, dividas: vDividas, divida: vDivida, debtform: vDebtForm, relatorio: vRelatorio, mais: vMais, caixinhas: vCaixinhas, caixa: vCaixa, caixaform: vCaixaForm, vontades: vVontades, investir: vInvestir, rotina: vRotina, rotform: vRotForm },
       actions,
       onInput(e) { if (e.target.id === 'fdesc' && S.f) S.f.desc = e.target.value; if (e.target.id === 'busca') filterMais(e.target.value); },
       onChange(e) { if (e.target.id === 'fdate' && S.f && e.target.value) { readF(); S.f.date = e.target.value; X.render(); } }
