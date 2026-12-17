@@ -4,6 +4,8 @@ App de finanças da casa (perfis "Mãe" e "Eu"), em português, salvo só no cel
 Sem servidor, sem login de banco, sem conexão com banco. Backup por arquivo JSON.
 
 ## Onde paramos
+**Versão 1.5.4:** dívidas e assinaturas também descontam do item do planejamento (`debtPlanRef`, `subPlanRef`, escolha manual no formulário da dívida). Casamento: item escolhido → nome parecido na categoria → mesmo valor (único) na categoria → nome parecido em qualquer categoria → palavra do nome → palavra do credor. Corrige gastos antigos ao abrir.
+
 **Versão 1.5.3:** conta fixa paga desconta do item do planejamento: escolha manual na conta ("No planejamento, desconta de qual item?" → `bill.planCat/planItem`) ou automático por nome parecido em qualquer categoria (TV SKY → Assinaturas → Sky). Ao abrir o app, gastos de contas já pagos sem item são corrigidos (`fixBillTx`).
 
 **Versão 1.5.2:** "✓ Já está lançada: só marcar como paga" em contas fixas (`billpay.noTx`, sem criar tx) e parcelas de dívida (`debt.paidKeys`), pra conta que já veio na fatura/débito automático não duplicar. Fatura paga: "✏️ corrigir valor ou mês" (move o pagamento pro mês anterior/seguinte).

@@ -1,7 +1,7 @@
 /* Finanças da Casa — Fase 1, Etapa 1.1
    Perfis estilo Netflix, senha opcional, recuperação, ajustes por perfil, mascotes animados e backup. */
 (function () {
-  const APP_VERSION = '1.5.3 (contas no planejamento)';
+  const APP_VERSION = '1.5.4 (tudo no item certo)';
   const $app = document.getElementById('app');
 
   const DEFAULT_PROFILES = [

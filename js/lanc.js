@@ -84,7 +84,8 @@
           const done = S.recs.some((r) => (r.type === 'tx' && r.subId === u.id && r.subKey === dt) || (r.type === 'subskip' && r.subId === u.id && r.subKey === dt));
           if (done) continue;
           const rec = { id: Sec.uid(), type: 'tx', dir: 'out', cents: u.cents, cat: u.cat || 'assinaturas', pay: u.pay || 'credito', wallet: u.wallet || null,
-            ess: !!u.ess, parcelas: 1, desc: `${u.name} (assinatura)`, date: dt, subId: u.id, subKey: dt, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), profileId: X.ledger() };
+            ess: !!u.ess, parcelas: 1, desc: `${u.name} (assinatura)`, date: dt, subId: u.id, subKey: dt, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), profileId: X.ledger(),
+            ...(() => { const ref = subPlanRef(u, dt.slice(0, 7)); return ref ? { cat: ref.cat, item: ref.item } : {}; })() };
           await DB.put('records', rec); S.recs.push(rec);
         }
       }
@@ -304,21 +305,38 @@
     }
     // Em qual item do planejamento uma conta fixa entra: o escolhido na conta, ou um item com nome parecido em qualquer categoria
     // Gastos de contas pagas que ficaram fora do item do planejamento: corrige categoria e item
-    async function fixBillTx(onlyBill, force) {
-      for (const t of txs().filter((r) => r.billId && (!onlyBill || r.billId === onlyBill) && (force || !r.item))) {
-        const b = S.recs.find((x) => x.id === t.billId); if (!b) continue;
-        const ref = billPlanRef(b, String(t.date).slice(0, 7)); if (!ref) continue;
+    async function fixBillTx(only, force) {
+      for (const t of txs().filter((r) => (r.billId || r.debtId || r.subId) && (!only || r.billId === only || r.debtId === only || r.subId === only) && (force || !r.item))) {
+        const src = S.recs.find((x) => x.id === (t.billId || t.debtId || t.subId)); if (!src) continue;
+        const key = String(t.date).slice(0, 7);
+        const ref = t.billId ? billPlanRef(src, key) : t.debtId ? debtPlanRef(src, key) : subPlanRef(src, key); if (!ref) continue;
         if (t.cat !== ref.cat || t.item !== ref.item) { t.cat = ref.cat; t.item = ref.item; await put(t); }
       }
     }
-    function billPlanRef(b, key) {
+    function planAllItems(key) {
       const pr = planRec(key); const all = [];
-      if (pr && pr.items) Object.entries(pr.items).forEach(([k, its]) => { if (!k.startsWith('in:')) its.forEach((it) => { if ((it.name || '').trim()) all.push({ cat: k, item: it.name }); }); });
-      if (b.planItem) { const f = all.find((x) => x.cat === b.planCat && nk(x.item) === nk(b.planItem)); if (f) return f; }
-      const bn = nk(b.name);
-      const sim = (a) => { const x = nk(a); return x.length >= 3 && bn.length >= 3 && (x === bn || bn.split(/\s+/).includes(x) || x.split(/\s+/).includes(bn) || bn.includes(x) || x.includes(bn)); };
-      return all.find((x) => x.cat === b.cat && sim(x.item)) || all.find((x) => sim(x.item)) || null;
+      if (pr && pr.items) Object.entries(pr.items).forEach(([k, its]) => { if (!k.startsWith('in:')) its.forEach((it) => { if ((it.name || '').trim()) all.push({ cat: k, item: it.name, cents: it.cents || 0 }); }); });
+      return all;
     }
+    const GENERIC = new Set(['emprestimo', 'divida', 'conta', 'parcela', 'de', 'da', 'do', 'tv', 'plano']);
+    const toks = (t) => nk(t).split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !GENERIC.has(w));
+    function matchRef(all, { name, extra = '', cat, cents, planCat, planItem }) {
+      if (planItem) { const f = all.find((x) => x.cat === planCat && nk(x.item) === nk(planItem)); if (f) return f; }
+      const bn = nk(name);
+      const sim = (a) => { const x = nk(a); return x.length >= 3 && bn.length >= 3 && (x === bn || bn.includes(x) || x.includes(bn)); };
+      const tkName = new Set(toks(name)), tkAll = new Set([...toks(name), ...toks(extra)]);
+      const tsim = (set) => (a) => toks(a).some((w) => set.has(w));
+      const one = (arr) => (arr.length === 1 ? arr[0] : null);
+      return all.find((x) => x.cat === cat && sim(x.item))
+        || one(all.filter((x) => x.cat === cat && cents && x.cents === cents))
+        || all.find((x) => sim(x.item))
+        || one(all.filter((x) => x.cat === cat && tsim(tkName)(x.item)))
+        || one(all.filter((x) => x.cat === cat && tsim(tkAll)(x.item)))
+        || null;
+    }
+    function billPlanRef(b, key) { return matchRef(planAllItems(key), { name: b.name, cat: b.cat, cents: b.cents, planCat: b.planCat, planItem: b.planItem }); }
+    function subPlanRef(u, key) { return matchRef(planAllItems(key), { name: u.name, cat: u.cat || 'assinaturas', cents: u.cents, planCat: u.planCat, planItem: u.planItem }); }
+    function debtPlanRef(d, key) { return matchRef(planAllItems(key), { name: d.name, extra: d.creditor, cat: 'dividas', cents: d.parcela, planCat: d.planCat, planItem: d.planItem }); }
     function itemOf(r, items) {
       if (!items.length) return null;
       if (r.item) return items.find((it) => nk(it.name) === nk(r.item)) || null;
@@ -1721,6 +1739,11 @@
           ${wallets('conta').length ? `<label class="lbl" for="dwal">Paga com qual conta? <span class="tiny">(opcional)</span></label>
             <select class="field" id="dwal"><option value="">—</option>${wallets('conta').map((w) => `<option value="${esc(w.id)}" ${d.wallet === w.id ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
             <p class="tiny">A dívida aparece na página dessa conta, e o pagamento já vem com ela escolhida.</p>` : ''}
+          ${(() => { const all = planAllItems(M.mkey(new Date())); if (!all.length) return '';
+            const auto = debtPlanRef({ ...d, planItem: null }, M.mkey(new Date())); const cur = d.planItem ? `${d.planCat}|${d.planItem}` : '';
+            return `<label class="lbl" for="dplan">No planejamento, desconta de qual item?</label>
+              <select class="field" id="dplan"><option value="">${auto ? `Automático (${esc(M.cat(auto.cat).nome)} → ${esc(auto.item.trim())})` : 'Nenhum item (só a categoria)'}</option>
+              ${all.map((x) => `<option value="${esc(x.cat)}|${esc(x.item)}" ${cur === `${x.cat}|${x.item}` ? 'selected' : ''}>${esc(M.cat(x.cat).emo)} ${esc(M.cat(x.cat).nome)} → ${esc(x.item.trim())}</option>`).join('')}</select>`; })()}
           <label class="lbl" for="dparc">Valor da parcela</label><input class="field money" id="dparc" inputmode="decimal" placeholder="Ex.: 250,00" value="${v(d.parcela)}">
           <div class="two">
             <div><label class="lbl" for="dtot">Total de parcelas</label><input class="field" id="dtot" type="number" inputmode="numeric" min="1" max="600" value="${d.total || ''}" placeholder="Ex.: 12"></div>
@@ -1746,6 +1769,7 @@
       if (g('dname')) S.d.name = g('dname').value;
       if (g('dcred')) S.d.creditor = g('dcred').value;
       if (g('dwal')) S.d.wallet = g('dwal').value || null;
+      if (g('dplan')) { const v = g('dplan').value; const [pc, ...pi] = v.split('|'); S.d.planCat = v ? pc : null; S.d.planItem = v ? pi.join('|') : null; }
       if (g('dparc')) S.d.parcela = M.parseBRL(g('dparc').value);
       if (g('dtot')) S.d.total = Number(g('dtot').value) || 0;
       if (g('dpag')) S.d.pagas = Number(g('dpag').value) || 0;
@@ -1753,7 +1777,7 @@
       if (g('ddue')) S.d.dueDay = Number(g('ddue').value);
       if (g('dsaldo')) S.d.saldo = M.parseBRL(g('dsaldo').value) || null;
     }
-    const snapD = (d) => JSON.stringify([d.kind, d.wallet || null, d.name.trim(), d.creditor, d.parcela, d.total, d.pagas, d.juros, d.dueDay, d.saldo, d.isNew]);
+    const snapD = (d) => JSON.stringify([d.kind, d.planItem || null, d.wallet || null, d.name.trim(), d.creditor, d.parcela, d.total, d.pagas, d.juros, d.dueDay, d.saldo, d.isNew]);
 
     /* ---------- relatório mensal (pra imprimir/PDF ou mandar) ---------- */
     function vRelatorio() {
@@ -2580,6 +2604,7 @@
         if (dd && dd.notx) { d.paidKeys = [...new Set([...(d.paidKeys || []), tk])]; }
         else await put({ id: Sec.uid(), type: 'tx', dir: 'out', cents, cat: 'dividas', pay: S.dp.pay, wallet: S.dp.wallet || null, ess: true, parcelas: 1,
           desc: `${d.name} · parcela ${n}/${d.total}${adiant ? ` (adiantada, venc. ${M.monthName(tk).slice(0, 3).toLowerCase()}/${tk.slice(2, 4)})` : ''}`, date: today(), debtId: d.id, debtN: n, debtKey: tk,
+          ...(() => { const ref = debtPlanRef(d, today().slice(0, 7)); return ref ? { cat: ref.cat, item: ref.item } : {}; })(),
           createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
         S.dp.key = null; S.dp.cents = null;
         const upd = { ...d, pagas: n, quitada: n >= d.total, paidKeys: d.paidKeys, pay: S.dp.pay, wallet: S.dp.wallet || null, saldo: d.saldo ? Math.max(0, d.saldo - d.parcela) : d.saldo };
@@ -2632,6 +2657,7 @@
         const rec = { ...d, startKey, id: d.id || 'd-' + Sec.uid(), type: 'debt', name: d.name.trim().slice(0, 30), creditor: (d.creditor || '').trim().slice(0, 30), emo: d.emo || '💸',
           quitada: d.pagas >= d.total, negs: d.negs || [], createdAt: d.createdAt || new Date().toISOString() };
         await put(rec);
+        await fixBillTx(rec.id, true);
         S.d = null; S.dv = rec.id;
         X.go('divida');
         if (!d.id && d.isNew) X.toast(X.tone(S.cur) === 'debochado' ? 'Dívida nova anotada. O contador voltou pro zero, viu?' : 'Anotada. O contador recomeça, sem problema.');

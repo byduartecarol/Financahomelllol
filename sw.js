@@ -1,18 +1,18 @@
 // Service worker: guarda os arquivos do app pra funcionar sem internet.
 // IMPORTANTE: a cada nova versão publicada, aumente o número abaixo.
-const VERSION = 'fc-v30';
+const VERSION = 'fc-v31';
 const FILES = [
   './',
   'index.html',
-  'styles.css?v=1.5.3',
+  'styles.css?v=1.5.4',
   'manifest.webmanifest',
-  'js/db.js?v=1.5.3',
-  'js/security.js?v=1.5.3',
-  'js/pets.js?v=1.5.3',
-  'js/money.js?v=1.5.3',
-  'js/charts.js?v=1.5.3',
-  'js/lanc.js?v=1.5.3',
-  'js/app.js?v=1.5.3',
+  'js/db.js?v=1.5.4',
+  'js/security.js?v=1.5.4',
+  'js/pets.js?v=1.5.4',
+  'js/money.js?v=1.5.4',
+  'js/charts.js?v=1.5.4',
+  'js/lanc.js?v=1.5.4',
+  'js/app.js?v=1.5.4',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/maskable-512.png'
