@@ -4,7 +4,18 @@ App de finanças da casa (perfis "Mãe" e "Eu"), em português, salvo só no cel
 Sem servidor, sem login de banco, sem conexão com banco. Backup por arquivo JSON.
 
 ## Onde paramos
-**Versão 1.4.0:** Ajustes → Modo do app: Completo / Simples (`prefs.simpleMode`, por perfil). Simples esconde gato investidor, vontade de comprar, rotina, próximos dias, assinaturas, limites e itens do planejamento. Só esconde, não apaga dados.
+**Versão 1.5.3:** conta fixa paga desconta do item do planejamento: escolha manual na conta ("No planejamento, desconta de qual item?" → `bill.planCat/planItem`) ou automático por nome parecido em qualquer categoria (TV SKY → Assinaturas → Sky). Ao abrir o app, gastos de contas já pagos sem item são corrigidos (`fixBillTx`).
+
+**Versão 1.5.2:** "✓ Já está lançada: só marcar como paga" em contas fixas (`billpay.noTx`, sem criar tx) e parcelas de dívida (`debt.paidKeys`), pra conta que já veio na fatura/débito automático não duplicar. Fatura paga: "✏️ corrigir valor ou mês" (move o pagamento pro mês anterior/seguinte).
+
+**Versão 1.5.1:**
+- Início: card principal virou **"💰 Você tem agora"** = (quanto tinha no dia 1, opcional: `prefs.startBal[mês]`) + entrou − saiu da conta; ao lado, **Falta pagar** e **Vai sobrar/faltar** depois de pagar tudo; "Gastos do mês (pro orçamento)" fica como linha secundária.
+- Fatura paga pergunta o valor pago (funciona sem compras lançadas), ✏️ corrigir valor; cartão abre na fatura fechada que vence agora.
+- Extrato: Entrou | Saiu da conta | Sobrou, linha de gastos do mês e seção "Faturas pagas neste mês".
+
+**Versão 1.5.0 — Modo fácil** (substitui o "simples"): Ajustes → Modo do app → Fácil. Liga letra G e botões grandes; Início com 4 botões (Gastei, Recebi, Contas, Guardar) e mascote menor; receita sem conta e com data "hoje" recolhida; gasto sem "de qual conta" (o "era essencial?" fica, de propósito). Esconde só rotina, próximos dias e limite dos cartões. Caixinhas, investidor, vontade, assinaturas e itens ficam.
+
+**Versão 1.4.0:** Ajustes → Modo do app: Completo / Simples (`prefs.simpleMode`, por perfil). Simples esconde gato investidor, rotina, próximos dias e limite dos cartões (1.4.1). Só esconde, não apaga dados.
 
 **Versão 1.3.1:** em Próximos dias, "💳 pagar no crédito" em contas fixas (vale todo mês: `bill.cardPay`, `cardFee`) e gastos previstos (`exp.cardPay`): o valor + taxa opcional sai no vencimento da fatura do cartão escolhido; o que cai depois do período aparece em "Empurrado pro cartão". Pagar a conta já sugere crédito naquele cartão.
 

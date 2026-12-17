@@ -1,7 +1,7 @@
 /* Finanças da Casa — Fase 1, Etapa 1.1
    Perfis estilo Netflix, senha opcional, recuperação, ajustes por perfil, mascotes animados e backup. */
 (function () {
-  const APP_VERSION = '1.3.1 (pagar no crédito)';
+  const APP_VERSION = '1.5.3 (contas no planejamento)';
   const $app = document.getElementById('app');
 
   const DEFAULT_PROFILES = [
@@ -300,7 +300,7 @@
       <main class="content">
         ${desktopWarn()}
         ${ledgerBar()}
-        <section class="hero">
+        <section class="hero ${p.prefs.simpleMode ? 'hero-sm' : ''}">
           <p class="bubble">${esc(S.fala)}</p>
           <div class="pet-stage">
             <button class="pet-btn" data-action="poke" aria-label="Fazer carinho no mascote">${petFull(p, S.mood, 'live')}</button>
@@ -373,6 +373,14 @@
         </section>
 
         ${L.settingsCats()}
+
+        <section class="card">
+          <h3>Modo do app</h3>
+          ${seg('simpleMode', [['0', 'Completo'], ['1', 'Fácil']], p.prefs.simpleMode ? '1' : '0')}
+          <p class="tiny">${p.prefs.simpleMode
+            ? 'Fácil: 4 botões grandes no Início (Gastei, Recebi, Contas, Guardar), letra maior e lançamento mais curto. Esconde só a rotina do mês, os próximos dias e o limite dos cartões. Nada é apagado.'
+            : 'Completo: todas as funções. O modo Fácil é pensado pra quem tem mais idade: botões grandes, menos perguntas ao lançar, e esconde rotina do mês, próximos dias e limite dos cartões, sem apagar nada.'}</p>
+        </section>
 
         <section class="card">
           <h3>Gastos no cartão de crédito</h3>
@@ -788,7 +796,9 @@
     async petPick(d) { S.cur.pet = d.v; await save(S.cur); render(); act('jump', 1900); },
     month(d) { S.month = new Date(S.month.getFullYear(), S.month.getMonth() + Number(d.d), 1); render(); },
     async pref(d) {
-      S.cur.prefs[d.k] = d.k === 'big' || d.k === 'bed' ? d.v === '1' : d.v;
+      S.cur.prefs[d.k] = ['big', 'bed', 'simpleMode'].includes(d.k) ? d.v === '1' : d.v;
+      // ligar o Modo fácil já aumenta letra e botões (dá pra mudar depois)
+      if (d.k === 'simpleMode' && d.v === '1') { S.cur.prefs.big = true; if (['p', 'm', undefined].includes(S.cur.prefs.font)) S.cur.prefs.font = 'g'; }
       await save(S.cur); render();
     },
     async acc(d) { S.cur.acc = d.v; await save(S.cur); render(); },

@@ -15,13 +15,16 @@
     // 'compra': no dia da compra, valor inteiro.
     // Gastos do mês contam pela data da compra (inclusive cartão). O que sai da conta é outra conta: saidaConta().
     const cardMode = () => 'compra';
+    // Modo simples: esconde funções avançadas (os dados continuam salvos)
+    const simple = () => !!(S.cur && S.cur.prefs && S.cur.prefs.simpleMode);
+    const SIMPLE_HIDE = ['goRotina', 'goCaixa2'];
     // Dinheiro que saiu da conta no mês: Pix, débito, dinheiro (inclui contas e parcelas pagas assim) + faturas pagas no mês.
     function saidaConta(key) {
       const nc = txs().filter((r) => r.dir === 'out' && r.pay !== 'credito' && String(r.date).slice(0, 7) === key).reduce((a, r) => a + r.cents, 0);
       const fats = S.recs.filter((r) => r.type === 'fatpaid' && r.paidAt && M.mkey(new Date(r.paidAt)) === key).map((r) => {
         const ov = S.recs.find((x) => x.type === 'fatval' && x.wallet === r.wallet && x.key === r.key);
         const w = S.recs.find((x) => x.id === r.wallet);
-        return { name: w ? w.name : 'cartão', key: r.key, cents: ov ? ov.cents : r.cents };
+        return { name: w ? w.name : 'cartão', wallet: r.wallet, key: r.key, cents: r.cents || (ov ? ov.cents : 0), paidAt: r.paidAt };
       });
       return { nc, fats, total: nc + fats.reduce((a, f) => a + f.cents, 0) };
     }
@@ -48,7 +51,7 @@
 
     const syncCats = () => M.setCustom(S.recs.filter((r) => r.type === 'cat'));
     // Os registros vêm do "caderno" ativo: o do próprio perfil ou o administrado (Finanças da Mãe)
-    async function reload() { S.recs = S.cur ? await DB.byProfile(X.ledger()) : []; syncCats(); if (S.cur) await autoPostSubs(); }
+    async function reload() { S.recs = S.cur ? await DB.byProfile(X.ledger()) : []; syncCats(); if (S.cur) { await autoPostSubs(); try { await fixBillTx(); } catch (e) { /* ignora */ } } }
 
     /* ---------- assinaturas (Fase 2) ----------
        sub: { type:'sub', name, emo, cents, cycle:'mensal'|'anual', day, month (anual: 1-12), pay, wallet, cat,
@@ -299,6 +302,23 @@
       const pr = planRec(key); if (!pr || !pr.items) return [];
       return (pr.items[(dir === 'in' ? 'in:' : '') + cat] || []).filter((it) => (it.name || '').trim());
     }
+    // Em qual item do planejamento uma conta fixa entra: o escolhido na conta, ou um item com nome parecido em qualquer categoria
+    // Gastos de contas pagas que ficaram fora do item do planejamento: corrige categoria e item
+    async function fixBillTx(onlyBill, force) {
+      for (const t of txs().filter((r) => r.billId && (!onlyBill || r.billId === onlyBill) && (force || !r.item))) {
+        const b = S.recs.find((x) => x.id === t.billId); if (!b) continue;
+        const ref = billPlanRef(b, String(t.date).slice(0, 7)); if (!ref) continue;
+        if (t.cat !== ref.cat || t.item !== ref.item) { t.cat = ref.cat; t.item = ref.item; await put(t); }
+      }
+    }
+    function billPlanRef(b, key) {
+      const pr = planRec(key); const all = [];
+      if (pr && pr.items) Object.entries(pr.items).forEach(([k, its]) => { if (!k.startsWith('in:')) its.forEach((it) => { if ((it.name || '').trim()) all.push({ cat: k, item: it.name }); }); });
+      if (b.planItem) { const f = all.find((x) => x.cat === b.planCat && nk(x.item) === nk(b.planItem)); if (f) return f; }
+      const bn = nk(b.name);
+      const sim = (a) => { const x = nk(a); return x.length >= 3 && bn.length >= 3 && (x === bn || bn.split(/\s+/).includes(x) || x.split(/\s+/).includes(bn) || bn.includes(x) || x.includes(bn)); };
+      return all.find((x) => x.cat === b.cat && sim(x.item)) || all.find((x) => sim(x.item)) || null;
+    }
     function itemOf(r, items) {
       if (!items.length) return null;
       if (r.item) return items.find((it) => nk(it.name) === nk(r.item)) || null;
@@ -445,15 +465,27 @@
       const falta = dl.filter((d) => !d.paid).reduce((a, d) => a + (d.other ? 0 : d.mine), 0);
       const pend = dl.filter((d) => !d.paid && !d.other).length;
       const others = dl.filter((d) => d.other && !d.paid);
-      return `<section class="card total">
-          <span>Falta pagar em ${X.monthLabel(S.month).split(' de ')[0].toLowerCase()}</span>
-          <strong>${brl(falta)}</strong>
-          <span class="sub">${dl.length ? (pend ? `${pend} conta(s) pendente(s)` : 'Tudo pago este mês ✓') : 'Nenhuma conta fixa cadastrada'}</span>
-          <span class="sub">🛒 Gastei (compras do mês): <b>${brl(out)}</b> · entrou ${brl(inn)}</span>
-          ${(() => { const sc = saidaConta(M.mkey(S.month)); const real = inn - sc.total;
-            return `<span class="sub">💸 Saiu da conta: <b>${brl(sc.total)}</b>${sc.fats.length ? ` <small>(${sc.fats.length} fatura${sc.fats.length > 1 ? 's' : ''} paga${sc.fats.length > 1 ? 's' : ''})</small>` : ''}</span>
-              <span class="bal ${real < 0 ? 'neg-pill' : ''}">${real < 0 ? '⚠️ ' : ''}Entrou − saiu da conta: <b>${brl(real)}</b></span>`; })()}
+      return `${simple() ? `<div class="big4">
+          <button data-action="novo" data-dir="out"><span>💸</span>Gastei</button>
+          <button data-action="novo" data-dir="in"><span>💰</span>Recebi</button>
+          <button data-action="goContas"><span>🧾</span>Contas</button>
+          <button data-action="goCaixinhas"><span>🐷</span>Guardar</button></div>` : ''}
+        ${(() => {
+          const key = M.mkey(S.month), sc = saidaConta(key);
+          const ini = ((S.cur.prefs.startBal || {})[key]);
+          const tem = (ini || 0) + inn - sc.total, depois = tem - falta;
+          return `<section class="card total">
+          <span>💰 Você tem agora <small>(em ${X.monthLabel(S.month).split(' de ')[0].toLowerCase()})</small></span>
+          <strong>${brl(tem)}</strong>
+          <span class="sub">${ini !== undefined ? `tinha ${brl(ini)} no dia 1 + ` : ''}entrou ${brl(inn)} − saiu da conta ${brl(sc.total)}${sc.fats.length ? ` <small>(com ${sc.fats.length} fatura${sc.fats.length > 1 ? 's' : ''})</small>` : ''}</span>
+          <button class="link light" data-action="startBal">${ini !== undefined ? '✏️ mudar quanto eu tinha no dia 1' : '➕ tinha dinheiro no dia 1? coloque aqui'}</button>
+          <div class="tot-split">
+            <div><small>🧾 Falta pagar</small><b>${brl(falta)}</b><small>${dl.length ? (pend ? `${pend} conta(s)` : 'tudo pago ✓') : 'sem contas fixas'}</small></div>
+            <div class="${depois < 0 ? 'neg-box' : ''}"><small>${depois < 0 ? '⚠️ Vai faltar' : '✅ Vai sobrar'}</small><b>${brl(Math.abs(depois))}</b><small>depois de pagar tudo</small></div>
+          </div>
+          <span class="sub">🛒 Gastos do mês (pro orçamento): <b>${brl(out)}</b> <small>· inclui o que foi no cartão</small></span>
           ${others.length ? `<span class="sub">Outras pessoas pagam: ${brl(M.sum(others))} (${others.length} conta${others.length > 1 ? 's' : ''})</span>` : ''}
+        `; })()}
         </section>
         ${planCard()}
         <div class="add-row">
@@ -467,11 +499,11 @@
         <div class="quick-links"><button class="btn" data-action="goResumo">📈 Resumo e gráficos</button><button class="btn" data-action="goDividas">💸 Dívidas${debts().length ? ` (${debts().length})` : ''}</button>
           ${subs().length ? '' : '<button class="btn" data-action="goSubs">📺 Assinaturas</button>'}<button class="btn" data-action="goRelatorio">🖨️ Relatório do mês</button>
           <button class="btn" data-action="goCaixinhas">🐷 Caixinhas${goals().length ? ` (${goals().length})` : ''}</button><button class="btn" data-action="goVontades">🛒 Vontade de comprar</button></div>
-        ${(() => { if (!incs().length && !S.cur.prefs.caixa) return `<section class="card"><button class="plan-btn" data-action="goCaixa2"><b>📅 O dinheiro dá até a próxima entrada?</b><small class="bud-note">Veja contas × entradas dia a dia</small></button></section>`;
+        ${(() => { if (simple()) return ''; if (!incs().length && !S.cur.prefs.caixa) return `<section class="card"><button class="plan-btn" data-action="goCaixa2"><b>📅 O dinheiro dá até a próxima entrada?</b><small class="bud-note">Veja contas × entradas dia a dia</small></button></section>`;
           const P = caixaPlan(15);
           return `<section class="card ${P.firstNeg ? 'alert-card' : ''}"><button class="plan-btn" data-action="goCaixa2"><b>📅 Próximos 15 dias: ${P.firstNeg ? `<span class="neg">falta ${brl(-P.min)}</span>` : `fica ${brl(P.end)}`}</b>
             <small class="bud-note">${P.firstNeg ? `fica negativo a partir de ${M.shortDate(M.parse(P.firstNeg))}` : `entra ${brl(P.inT)} · sai ${brl(P.outT)}`}${P.hasStart && P.startDate !== today() ? ' · atualize o valor de hoje' : ''}</small></button></section>`; })()}
-        ${(() => { const key = M.mkey(new Date()); const l = rotActive(key); if (!l.length) return '';
+        ${(() => { if (simple()) return ''; const key = M.mkey(new Date()); const l = rotActive(key); if (!l.length) return '';
           const dn = l.filter((r) => rotDone(r, key)).length; const d = new Date().getDate();
           const und = l.filter((r) => !rotDone(r, key)).sort((a, b) => (a.day || 99) - (b.day || 99));
           const next = und.find((r) => rotLate(r, key)) || und.find((r) => r.day && r.day >= d) || und[0];
@@ -551,7 +583,7 @@
             <div class="stepper"><button class="round" data-action="fparc" data-d="-1" aria-label="Menos parcelas">−</button>
               <b>${f.parcelas}x</b><button class="round" data-action="fparc" data-d="1" aria-label="Mais parcelas">+</button>
               ${f.parcelas > 1 && f.cents ? `<span class="small">de ${brl(Math.round(f.cents / f.parcelas))}</span>` : ''}</div>`
-          : (f.pay === 'pix' || f.pay === 'debito') ? `
+          : (f.pay === 'pix' || f.pay === 'debito') && !simple() ? `
             <label class="lbl">De qual conta? <span class="tiny">(opcional)</span></label>
             ${contas.length ? `<div class="chips">${walletChips(contas)}</div>` : ''}
             <button class="link" data-action="newWallet" data-kind="conta" data-ret="lancar">＋ Cadastrar conta</button>` : ''}
@@ -560,6 +592,8 @@
           <div class="seg">${btns('fess', [['1', 'Sim, essencial'], ['0', 'Não essencial']], ess === null ? '' : ess ? '1' : '0', '')}</div>
           <p class="tiny">${catObj ? `Sugestão pela categoria: ${catObj.ess ? 'essencial' : 'não essencial'}. Pode trocar.` : 'Escolha a categoria que eu sugiro.'}</p>
         </section>`;
+      } else if (simple()) {
+        paySec = '';
       } else {
         paySec = `<section class="card"><h3>Entrou em qual conta? <span class="tiny">(opcional)</span></h3>
           ${contas.length ? `<div class="chips">${walletChips(contas)}</div>` : ''}
@@ -589,9 +623,9 @@
           <section class="card"><h3>Detalhes</h3>
             <label class="lbl" for="fdesc">Descrição <span class="tiny">(opcional)</span></label>
             <input class="field" id="fdesc" maxlength="60" value="${esc(f.desc)}" placeholder="${f.dir === 'out' ? 'Ex.: compra do mês' : 'Ex.: salário de novembro'}">
-            <label class="lbl">Data</label>
+            ${simple() && !S.fShowDate && f.date === today() ? `<p class="small">📅 Data: <b>hoje</b> · <button class="link" data-action="fShowDate">foi em outro dia?</button></p>` : `<label class="lbl">Data</label>
             <div class="chips">${btns('fdate', [[today(), 'Hoje'], [M.ymd(new Date(Date.now() - 86400000)), 'Ontem']], f.date)}
-              <input type="date" class="field date" id="fdate" value="${esc(f.date)}" aria-label="Outra data"></div>
+              <input type="date" class="field date" id="fdate" value="${esc(f.date)}" aria-label="Outra data"></div>`}
           </section>
           <button class="btn primary wide big-save" data-action="fsave" ${missing ? 'disabled' : ''}>Salvar</button>
           ${missing ? `<p class="tiny center-t">${missing}</p>` : ''}
@@ -622,17 +656,23 @@
           ${X.ledgerBar()}
           ${xTabs('extrato')}
           ${monthNav()}
-          <section class="sum3">
+          ${(() => { const sc = saidaConta(M.mkey(S.month)); const sob = inn - sc.total;
+            return `<section class="sum3">
             <div><small>Entrou</small><b class="pos">${brl(inn)}</b></div>
-            <div><small>Saiu</small><b class="neg">${brl(out)}</b></div>
-            <div class="${inn - out < 0 ? 'neg-box' : ''}"><small>${balanceLabel(inn - out)}</small><b class="${inn - out < 0 ? 'neg' : ''}">${brl(inn - out)}</b></div>
+            <div><small>Saiu da conta</small><b class="neg">${brl(sc.total)}</b></div>
+            <div class="${sob < 0 ? 'neg-box' : ''}"><small>${balanceLabel(sob)}</small><b class="${sob < 0 ? 'neg' : ''}">${brl(sob)}</b></div>
           </section>
+          <p class="small center-t">🛒 Gastos do mês (compras, inclusive no cartão): <b>${brl(out)}</b>${sc.fats.length ? ` · 💳 faturas pagas: <b>${brl(sc.fats.reduce((a, f) => a + f.cents, 0))}</b>` : ''}</p>`; })()}
           ${out ? `<section class="card">
             <div class="essbar" role="img" aria-label="Essencial ${Math.round(ess / out * 100)}%"><div style="width:${(ess / out * 100).toFixed(1)}%"></div></div>
             <div class="ess-legend"><span><i class="k ess"></i>Essencial <b>${brl(ess)}</b></span><span><i class="k"></i>Não essencial <b>${brl(out - ess)}</b></span></div>
           </section>` : ''}
           <button class="link" data-action="goPlan">📊 Ver orçamento (esperado × real)</button>
-          ${out ? `<section class="card"><h3>Por forma de pagamento</h3>
+          ${(() => { const fs = saidaConta(M.mkey(S.month)).fats; if (!fs.length) return '';
+            return `<section class="card"><h3>💳 Faturas pagas neste mês</h3>${fs.map((f) => `<button class="w-row" data-action="openFatura" data-id="${esc(f.wallet)}" data-k="${f.key}"><span class="w-ico">💳</span>
+              <span class="tx-mid"><b>Fatura ${esc(f.name)}</b><small>de ${M.monthName(f.key).toLowerCase()} · paga ${M.shortDate(new Date(f.paidAt))}</small></span>${f.cents ? `<b class="neg">−${brl(f.cents)}</b>` : '<small class="neg">sem valor: toque e corrija</small>'}</button>`).join('')}
+              <p class="tiny">Contam em "Saiu da conta", não nos gastos (as compras já estão lá).</p></section>`; })()}
+          ${out ? `<section class="card"><h3>Gastos por forma de pagamento</h3>
             <div class="pay-grid">${byPay.map((p) => `<button class="pay-box ${xpay === p.id ? 'on' : ''}" data-action="xpay" data-v="${p.id}" aria-pressed="${xpay === p.id}">
               <span>${p.emo} ${p.nome}</span><b>${brl(p.total)}</b></button>`).join('')}</div>
             ${xpay ? `<button class="link" data-action="xpay" data-v="">Mostrar todas as formas</button>` : '<p class="tiny">Toque numa forma pra ver só os gastos dela.</p>'}
@@ -669,7 +709,7 @@
 </section>
           <section class="card"><h3>Cartões de crédito</h3>
             ${cards.length ? cards.map(row).join('') : '<p class="empty">Nenhum cartão ainda.</p>'}
-            ${(() => { const wl = cards.filter((w) => w.limit); if (!wl.length) return '';
+            ${(() => { const wl = cards.filter((w) => w.limit); if (!wl.length || simple()) return '';
               const tot = wl.reduce((a, w) => a + w.limit, 0), meta = S.cur.prefs.limitGoal || 0;
               const ups = wl.flatMap((w) => (w.limitHist || []).slice(1).map((h, i) => ({ w, h, prev: w.limitHist[i] }))).filter((u) => u.h.cents > u.prev.cents).sort((a, b) => b.h.date.localeCompare(a.h.date));
               return `<div class="lim-box"><div class="bud-top"><span><b>Limite total</b> <small>(${wl.length} de ${cards.length} cartões)</small></span><b>${brl(tot)}</b></div>
@@ -703,9 +743,9 @@
                 <div><label class="lbl" for="wclose">Fecha no</label>${sel('wclose', w.closeDay)}</div>
                 <div><label class="lbl" for="wdue">Vence no</label>${sel('wdue', w.dueDay)}</div>
               </div>
-              <label class="lbl" for="wlimit">Limite do cartão <span class="tiny">(opcional)</span></label>
+              ${simple() ? '' : `<label class="lbl" for="wlimit">Limite do cartão <span class="tiny">(opcional)</span></label>
               <input class="field money" id="wlimit" inputmode="decimal" placeholder="Ex.: 4.300,00" value="${w.limit ? (w.limit / 100).toFixed(2).replace('.', ',') : ''}">
-              <p class="tiny">Quando o banco aumentar, é só mudar aqui: o app guarda o histórico.</p>
+              <p class="tiny">Quando o banco aumentar, é só mudar aqui: o app guarda o histórico.</p>`}
               <p class="tiny">Compras feitas depois do fechamento entram na fatura seguinte.</p>` : ''}
           </section>
           <button class="btn primary wide big-save" data-action="wsave">Salvar</button>
@@ -714,7 +754,10 @@
     }
 
     function vFatura(w) {
-      const key = S.fk || (nextFatura(w) || {}).key || openKey(w);
+      // padrão: a fatura que já fechou e vence agora (mesmo sem compras lançadas), senão a aberta
+      const closedDue = (() => { const k = M.addMonths(openKey(w), -1); if (paidRec(w, k)) return null;
+        const due = M.faturaDates(k, w.closeDay, w.dueDay).due; return (M.parse(today()) - due) / 86400000 <= 10 ? k : null; })();
+      const key = S.fk || (nextFatura(w) || {}).key || closedDue || openKey(w);
       S.fk = key;
       const items = faturaItems(w, key);
       const total = M.sum(items);
@@ -753,9 +796,9 @@
           <section class="card"><h3>O que tem nessa fatura</h3>
             ${items.length ? `<div class="tx-list">${items.map(row).join('')}</div>` : '<p class="empty">Nada nesta fatura.</p>'}
           </section>
-          ${total ? (paid
-            ? `<p class="small center-t">Paga em ${new Date(paid.paidAt).toLocaleDateString('pt-BR')}.</p><button class="btn wide" data-action="fpaid">Desmarcar pagamento</button>`
-            : '<button class="btn primary wide big-save" data-action="fpaid">✓ Marquei como paga</button>') : ''}
+          ${paid
+            ? `<p class="small center-t">Paga em ${new Date(paid.paidAt).toLocaleDateString('pt-BR')}: <b>${paid.cents ? brl(paid.cents) : 'valor não informado'}</b> · <button class="link" data-action="fpEdit">✏️ corrigir valor ou mês</button></p><button class="btn wide" data-action="fpaid">Desmarcar pagamento</button>`
+            : '<button class="btn primary wide big-save" data-action="fpaid">✓ Paguei essa fatura</button>'}
           <button class="btn wide" data-action="novoWallet" data-id="${esc(w.id)}">＋ Lançar compra neste cartão</button>
           <button class="btn wide" data-action="newPrev" data-id="${esc(w.id)}">＋ Já tinha coisa nesse cartão?</button>
           <p class="tiny">"Já tinha coisa" serve pra colocar o valor que já estava na fatura e os parcelamentos que você já pagava antes de usar o app, sem precisar digitar compra por compra.</p>
@@ -1542,7 +1585,8 @@
         <header class="topbar"><div class="who"><small>Tudo do app</small><b>Mais</b></div></header>
         <main class="content">
           <input class="field search" id="busca" type="search" placeholder="🔎 Buscar: relatório, dívida, backup…" autocomplete="off" aria-label="Buscar função ou ajuda">
-          <section class="card" id="feat-list">${FEATURES.map(([act, emo, t, d, kw]) => {
+          ${simple() ? '<p class="small">Modo fácil ligado: algumas funções estão escondidas. Dá pra mostrar tudo em Ajustes → Modo do app.</p>' : ''}
+          <section class="card" id="feat-list">${FEATURES.filter(([act]) => !(simple() && SIMPLE_HIDE.includes(act))).map(([act, emo, t, d, kw]) => {
             const [a, v] = act.split(':');
             return `<button class="w-row feat" data-action="${a}" ${v ? `data-v="${v}"` : ''} data-kw="${esc((t + ' ' + d + ' ' + kw).toLowerCase())}"><span class="w-ico">${emo}</span><span class="tx-mid"><b>${t}</b><small>${d}</small></span><span class="chev">›</span></button>`;
           }).join('')}<p class="empty none-found" hidden>Nada encontrado nas funções. Veja a ajuda abaixo.</p></section>
@@ -1651,7 +1695,9 @@
               ${P.pay === 'credito' && cards.length ? `<div class="chips">${btns('dvwallet', cards.map((w) => [w.id, esc(w.name)]), P.wallet)}</div>` : ''}
               ${(P.pay === 'pix' || P.pay === 'debito') && contas.length ? `<div class="chips">${btns('dvwallet', contas.map((w) => [w.id, esc(w.name)]), P.wallet)}</div>` : ''}
             </section>
-            <button class="btn primary wide big-save" data-action="dvPagar">✓ Paguei a parcela de ${M.monthName(P.key).toLowerCase()}</button>`}
+            <button class="btn primary wide big-save" data-action="dvPagar">✓ Paguei a parcela de ${M.monthName(P.key).toLowerCase()}</button>
+            <button class="btn wide" data-action="dvPagar" data-notx="1">✓ Já está lançada: só marcar como paga</button>
+            <p class="tiny center-t">Use quando a parcela já veio na fatura do cartão ou no débito automático que você já lançou. Assim não duplica.</p>`}
           ${hist.length ? '<button class="btn wide" data-action="dvUndo">Desfazer a última parcela</button>' : ''}
           <section class="card"><h3>Negociações</h3>
             ${(d.negs || []).length ? (d.negs || []).slice().reverse().map((n) => `<div class="nego"><small>${new Date(n.date).toLocaleDateString('pt-BR')}</small><p>${esc(n.text)}</p></div>`).join('') : '<p class="empty">Anote aqui cada conversa: proposta, desconto, novo valor, protocolo…</p>'}
@@ -1861,7 +1907,7 @@
             <div><small>Já pago</small><b class="pos">${brl(pago)}</b></div>
           </section>
           <button class="btn primary wide add-top" data-action="newBill">＋ Nova conta fixa</button>
-          <button class="btn wide" data-action="goCaixa2">📅 O dinheiro dá? Ver os próximos dias</button>
+          ${simple() ? '' : '<button class="btn wide" data-action="goCaixa2">📅 O dinheiro dá? Ver os próximos dias</button>'}
           <p class="tiny">Contam só as contas que você paga (e a sua parte das divididas).</p>
           <section class="card"><h3>Checklist</h3>
             ${dl.length ? `<div class="tx-list">${dl.map(dueRow).join('')}</div><p class="tiny">Toque numa conta pra marcar como paga ou informar o valor que chegou.</p>`
@@ -1901,6 +1947,15 @@
             <select class="field" id="bdue">${days.map((d) => `<option value="${d}" ${b.dueDay === d ? 'selected' : ''}>Dia ${d}</option>`).join('')}</select>
             <label class="lbl" for="bcat">Categoria</label>
             <select class="field" id="bcat">${outCats.map((c) => `<option value="${esc(c.id)}" ${b.cat === c.id ? 'selected' : ''}>${esc(c.emo)} ${esc(c.nome)}</option>`).join('')}</select>
+            ${(() => { const pr = planRec(M.mkey(new Date())); const opts = [];
+              if (pr && pr.items) Object.entries(pr.items).forEach(([k, its]) => { if (!k.startsWith('in:')) its.forEach((it) => { if ((it.name || '').trim()) opts.push([k, it.name]); }); });
+              if (!opts.length) return '';
+              const auto = billPlanRef({ ...b, planItem: null }, M.mkey(new Date()));
+              const cur = b.planItem ? `${b.planCat}|${b.planItem}` : '';
+              return `<label class="lbl" for="bplan">No planejamento, desconta de qual item?</label>
+                <select class="field" id="bplan"><option value="">${auto ? `Automático (${esc(M.cat(auto.cat).nome)} → ${esc(auto.item.trim())})` : 'Nenhum item (só a categoria)'}</option>
+                ${opts.map(([k, n]) => `<option value="${esc(k)}|${esc(n)}" ${cur === `${k}|${n}` ? 'selected' : ''}>${esc(M.cat(k).emo)} ${esc(M.cat(k).nome)} → ${esc(n.trim())}</option>`).join('')}</select>
+                <p class="tiny">Ex.: TV SKY → Assinaturas → Sky. Quando você pagar, o valor sai desse item no orçamento.</p>`; })()}
             <label class="lbl">É essencial?</label>
             <div class="seg">${btns('bess', [['1', 'Sim'], ['0', 'Não']], b.ess ? '1' : '0', '')}</div>
             <label class="lbl">Quem paga?</label>
@@ -1952,7 +2007,9 @@
               ${(P.pay === 'pix' || P.pay === 'debito') && contas.length ? `<label class="lbl">De qual conta? <span class="tiny">(opcional)</span></label><div class="chips">${btns('bpwallet', contas.map((w) => [w.id, esc(w.name)]), P.wallet)}</div>` : ''}
             </section>
             <button class="btn primary wide big-save" data-action="bpay" ${P.pay ? '' : 'disabled'}>✓ Paguei${b.payer === 'dividido' ? ' a minha parte' : ''}</button>
-            ${P.pay ? '' : '<p class="tiny center-t">Escolha como vai pagar</p>'}`}`}
+            ${P.pay ? '' : '<p class="tiny center-t">Escolha como vai pagar</p>'}
+            <button class="btn wide" data-action="bpayNoTx">✓ Já está lançada: só marcar como paga</button>
+            <p class="tiny center-t">Use quando ela já veio dentro da fatura do cartão ou você já lançou o gasto. Assim não duplica.</p>`}`}
           ${hist.length ? `<section class="card"><h3>Últimos meses</h3>${hist.map((h) => `<div class="hist-row"><span>${M.monthName(h.key)}</span><b>${brl(h.cents)}</b></div>`).join('')}
             <p class="tiny">Na Fase 2 isso vira gráfico.</p></section>` : ''}
         </main></div>`;
@@ -1964,10 +2021,11 @@
       const v = document.getElementById('bval'); if (v) S.b.cents = M.parseBRL(v.value);
       const d = document.getElementById('bdue'); if (d) S.b.dueDay = Number(d.value);
       const c = document.getElementById('bcat'); if (c) S.b.cat = c.value;
+      const pl = document.getElementById('bplan'); if (pl) { const [pc, ...pi] = pl.value.split('|'); S.b.planCat = pl.value ? pc : null; S.b.planItem = pl.value ? pi.join('|') : null; if (pl.value) S.b.cat = pc; }
       const pn = document.getElementById('bpname'); if (pn) S.b.payerName = pn.value;
       const sh = document.getElementById('bshare'); if (sh) S.b.share = Number(sh.value);
     }
-    const snapB = (b) => JSON.stringify([b.name.trim(), b.kind, b.cents, b.dueDay, b.cat, b.ess, b.emo, b.payer || 'eu', (b.payerName || '').trim(), b.share || 50]);
+    const snapB = (b) => JSON.stringify([b.name.trim(), b.kind, b.cents, b.dueDay, b.cat, b.ess, b.emo, b.payer || 'eu', (b.payerName || '').trim(), b.share || 50, b.planItem || null]);
 
     // Arquivo .ics: cada conta vira 2 eventos mensais (3 dias antes e no dia), às 9h.
     function buildIcs(onlyPayer) {
@@ -2151,7 +2209,7 @@
 
     /* ---------- ações ---------- */
     const actions = {
-      novo(d) { S.lancReturn = S.view; S.f = newForm(d.dir || 'out'); S.f0 = null; X.go('lancar'); },
+      novo(d) { S.fShowDate = false; S.lancReturn = S.view; S.f = newForm(d.dir || 'out'); S.f0 = null; X.go('lancar'); },
       novoWallet(d) {
         const w = S.recs.find((r) => r.id === d.id); if (!w) return;
         S.lancReturn = 'wdetail'; S.f = newForm('out'); S.f0 = null;
@@ -2179,6 +2237,7 @@
       },
       nclear() { readF(); S.f.cents = 0; X.render(); },
       fcat(d) { readF(); if (S.f.cat !== d.v) S.f.item = undefined; S.f.cat = d.v; S.f.ess = null; X.render(); },
+      fShowDate() { readF(); S.fShowDate = true; X.render(); },
       fitem(d) { readF(); S.f.item = d.v || null; if (d.v && !(S.f.desc || '').trim()) S.f.desc = d.v; X.render(); },
       fpay(d) {
         readF();
@@ -2330,6 +2389,15 @@
         if (!(v > 0 && v < 100)) return X.toast('Digite só o número, tipo 13,75.');
         S.cur.prefs.taxa = { selic: v, data: today(), fonte: 'manual', checkedAt: new Date().toISOString() };
         await X.save(S.cur); X.render(); X.toast('Taxa guardada.');
+      },
+      async startBal() {
+        const key = M.mkey(S.month); const cur = (S.cur.prefs.startBal || {})[key];
+        const r = await X.modal({ title: `Quanto você tinha no dia 1º de ${M.monthName(key).toLowerCase()}?`, html: '<p>Some o que tinha nas contas no começo do mês (sem contar limite). Assim o "Você tem agora" fica igual ao banco.</p><p class="tiny">Deixe em branco pra tirar.</p>',
+          input: cur !== undefined ? (cur / 100).toFixed(2).replace('.', ',') : 'Ex.: 350,00', buttons: [X.CANCEL, { label: 'Salvar', value: true, kind: 'primary' }] });
+        if (!r || !r.value) return;
+        const t = String(r.text || '').trim(); const sb = { ...(S.cur.prefs.startBal || {}) };
+        if (!t) delete sb[key]; else { const neg = t.startsWith('-'); const c = M.parseBRL(t.replace('-', '')); sb[key] = neg ? -c : c; }
+        S.cur.prefs.startBal = sb; await X.save(S.cur); X.render();
       },
       async limGoal() {
         const r = await X.modal({ title: 'Meta de limite total', html: '<p>Somando todos os cartões. Ex.: 25.000,00</p>', input: 'Ex.: 25.000,00', buttons: [X.CANCEL, { label: 'Salvar', value: true, kind: 'primary' }] });
@@ -2503,17 +2571,18 @@
       dvpay(d) { S.dp.pay = d.v; S.dp.wallet = null; if (d.v === 'credito') { const cs = wallets('cartao'); if (cs.length === 1) S.dp.wallet = cs[0].id; } X.render(); },
       dvkey(d) { const v = document.getElementById('dvval'); if (v) S.dp.cents = M.parseBRL(v.value); S.dp.key = d.v; X.render(); },
       dvwallet(d) { S.dp.wallet = S.dp.wallet === d.v ? null : d.v; X.render(); },
-      async dvPagar() {
+      async dvPagar(dd) {
         const d = S.recs.find((r) => r.id === S.dv); if (!d || d.quitada) return;
         const n = d.pagas + 1;
         const vEl = document.getElementById('dvval'); const cents = (vEl && M.parseBRL(vEl.value)) || d.parcela;
         const tk = S.dp.key || M.mkey(new Date());
         const adiant = tk > M.mkey(new Date());
-        await put({ id: Sec.uid(), type: 'tx', dir: 'out', cents, cat: 'dividas', pay: S.dp.pay, wallet: S.dp.wallet || null, ess: true, parcelas: 1,
+        if (dd && dd.notx) { d.paidKeys = [...new Set([...(d.paidKeys || []), tk])]; }
+        else await put({ id: Sec.uid(), type: 'tx', dir: 'out', cents, cat: 'dividas', pay: S.dp.pay, wallet: S.dp.wallet || null, ess: true, parcelas: 1,
           desc: `${d.name} · parcela ${n}/${d.total}${adiant ? ` (adiantada, venc. ${M.monthName(tk).slice(0, 3).toLowerCase()}/${tk.slice(2, 4)})` : ''}`, date: today(), debtId: d.id, debtN: n, debtKey: tk,
           createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
         S.dp.key = null; S.dp.cents = null;
-        const upd = { ...d, pagas: n, quitada: n >= d.total, pay: S.dp.pay, wallet: S.dp.wallet || null, saldo: d.saldo ? Math.max(0, d.saldo - d.parcela) : d.saldo };
+        const upd = { ...d, pagas: n, quitada: n >= d.total, paidKeys: d.paidKeys, pay: S.dp.pay, wallet: S.dp.wallet || null, saldo: d.saldo ? Math.max(0, d.saldo - d.parcela) : d.saldo };
         if (upd.quitada) upd.quitadaEm = today();
         await put(upd);
         const t = X.tone(S.cur);
@@ -2710,6 +2779,14 @@
         await put({ ...(cur || { id: `bp-${b.id}-${S.bp.key}`, type: 'billpay', bill: b.id, key: S.bp.key, paidAt: null, txId: null }), cents: v });
         S.bpVal = null; X.render(); X.toast('Valor guardado. Quando pagar, toque em "Paguei".');
       },
+      async bpayNoTx() {
+        const b = S.recs.find((r) => r.id === S.bp.bill); if (!b) return;
+        const v = M.parseBRL((document.getElementById('bpval') || {}).value) || b.cents;
+        const cur = billPay(b, S.bp.key);
+        await put({ ...(cur || { id: `bp-${b.id}-${S.bp.key}`, type: 'billpay', bill: b.id, key: S.bp.key }), cents: v, paidAt: new Date().toISOString(), txId: null, noTx: true });
+        const ret = S.bpReturn; S.bp = null; S.bpVal = null;
+        X.go(ret === 'home' ? 'home' : 'contas'); X.toast(`${b.name} marcada como paga, sem lançar gasto de novo.`);
+      },
       async bpay() {
         const b = S.recs.find((r) => r.id === S.bp.bill); if (!b) return;
         const v = M.parseBRL((document.getElementById('bpval') || {}).value);
@@ -2718,7 +2795,7 @@
         const mine = myPart(b, v);
         const tx = { id: Sec.uid(), type: 'tx', dir: 'out', cents: mine, cat: b.cat || 'casa', pay: S.bp.pay, wallet: S.bp.wallet || null, ess: b.ess !== false,
           parcelas: 1, desc: b.name + (b.payer === 'dividido' ? ` (sua parte ${b.share || 50}%)` : ''), date: today(), billId: b.id, billKey: S.bp.key, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-        { const it = planItems('out', tx.cat, tx.date.slice(0, 7)).find((x) => nk(x.name) === nk(b.name)); if (it) tx.item = it.name; }
+        { const ref = billPlanRef(b, tx.date.slice(0, 7)); if (ref) { tx.cat = ref.cat; tx.item = ref.item; } }
         await put(tx);
         const cur = billPay(b, S.bp.key);
         await put({ ...(cur || { id: `bp-${b.id}-${S.bp.key}`, type: 'billpay', bill: b.id, key: S.bp.key }), cents: v, paidAt: new Date().toISOString(), txId: tx.id });
@@ -2790,10 +2867,11 @@
             if (paidAlready) startKey = M.addMonths(nowKey, 1);
           }
         }
-        const rec = { id: b.id || 'b-' + Sec.uid(), type: 'bill', name: b.name.trim().slice(0, 30), emo: b.emo || '🧾', kind: b.kind, cents: b.cents, cardPay: b.cardPay || null, cardFee: b.cardFee || 0,
+        const rec = { id: b.id || 'b-' + Sec.uid(), type: 'bill', name: b.name.trim().slice(0, 30), emo: b.emo || '🧾', kind: b.kind, cents: b.cents, cardPay: b.cardPay || null, cardFee: b.cardFee || 0, planCat: b.planCat || null, planItem: b.planItem || null,
           dueDay: b.dueDay, cat: b.cat || 'casa', ess: !!b.ess, startKey, archived: false, createdAt: b.createdAt || new Date().toISOString(),
           payer: b.payer || 'eu', payerName: b.payer && b.payer !== 'eu' ? (b.payerName || '').trim().slice(0, 20) || 'Outra pessoa' : '', share: b.payer === 'dividido' ? (b.share || 50) : null };
         await put(rec);
+        await fixBillTx(rec.id, true);
         const r = S.bReturn; S.b = null;
         X.go(r === 'billpay' && S.bp ? 'billpay' : 'contas');
         X.toast('Conta fixa salva. Ela aparece todo mês.');
@@ -2812,11 +2890,30 @@
       openFatura(d) { S.wd = d.id; S.fk = d.k; S.wdReturn = S.view; X.go('wdetail'); },
       payGo(d) { S.xpay = d.v; S.xfilter = 'out'; X.go('extrato'); },
       fk(d) { S.fk = M.addMonths(S.fk, Number(d.d)); X.render(); },
+      async fpEdit() {
+        const w = S.recs.find((r) => r.id === S.wd); if (!w) return; const p = paidRec(w, S.fk); if (!p) return;
+        const pk = M.mkey(new Date(p.paidAt)), prev = M.addMonths(pk, -1), next = M.addMonths(pk, 1);
+        const mn = (k) => M.monthName(k).toLowerCase();
+        const r = await X.modal({ title: 'Corrigir pagamento da fatura', html: `<p>Quanto saiu da conta? Hoje está contando em <b>${mn(pk)}</b> (pago ${new Date(p.paidAt).toLocaleDateString('pt-BR')}).</p><p class="tiny">Se você pagou com o dinheiro do mês seguinte (ex.: pagou dia 30 com o que entrou dia 1º), mova pro mês em que o dinheiro entrou, pra conta do mês bater.</p>`,
+          input: p.cents ? (p.cents / 100).toFixed(2).replace('.', ',') : 'Ex.: 2.873,31',
+          buttons: [X.CANCEL, { label: `Contar em ${mn(prev)}`, value: 'prev' }, { label: `Contar em ${mn(next)}`, value: 'next' }, { label: 'Salvar', value: 'keep', kind: 'primary' }] });
+        if (!r || !r.value) return; const c = M.parseBRL(r.text || '') || p.cents; if (!c) return X.toast('Coloque o valor.');
+        let paidAt = p.paidAt;
+        if (r.value === 'next') paidAt = new Date(Number(next.slice(0, 4)), Number(next.slice(5)) - 1, 1, 12).toISOString();
+        if (r.value === 'prev') paidAt = new Date(Number(pk.slice(0, 4)), Number(pk.slice(5)) - 1, 0, 12).toISOString();
+        await put({ ...p, cents: c, paidAt }); X.render(); X.toast(r.value === 'keep' ? 'Valor corrigido.' : `Agora conta em ${mn(M.mkey(new Date(paidAt)))}.`);
+      },
       async fpaid() {
         const w = S.recs.find((r) => r.id === S.wd); if (!w) return;
         const key = S.fk, p = paidRec(w, key);
         if (p) { await del(p.id); X.render(); X.toast('Pagamento desmarcado.'); return; }
-        const total = M.sum(faturaItems(w, key));
+        const ov = S.recs.find((x) => x.type === 'fatval' && x.wallet === w.id && x.key === key);
+        const sug = ov ? ov.cents : M.sum(faturaItems(w, key));
+        const r = await X.modal({ title: `Pagou a fatura do ${esc(w.name)}?`, html: `<p>Quanto saiu da sua conta? ${sug ? `O app calculou <b>${brl(sug)}</b> pelo que foi lançado.` : 'Nada foi lançado nesse cartão, então coloque o valor que você pagou.'}</p><p class="tiny">Entra em "Saiu da conta" hoje. As compras do cartão continuam nos gastos do mês em que foram feitas.</p>`,
+          input: sug ? (sug / 100).toFixed(2).replace('.', ',') : 'Ex.: 2.873,31', buttons: [X.CANCEL, { label: 'Paguei', value: true, kind: 'primary' }] });
+        if (!r || !r.value) return;
+        const total = M.parseBRL(r.text || '') || sug;
+        if (!total) return X.toast('Coloque o valor que você pagou.');
         await put({ id: `fp-${w.id}-${key}`, type: 'fatpaid', wallet: w.id, key, cents: total, paidAt: new Date().toISOString() });
         X.render(); X.celebrate();
         X.toast(fill(X.catFala(X.tone(S.cur), 'contaPaga'), { conta: `Fatura do ${w.name}` }));

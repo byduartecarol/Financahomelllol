@@ -581,3 +581,22 @@ button.bud-row { display: block; width: 100%; background: none; border: 0; borde
 .card.total .sm-btn { background: #fff; color: var(--pri); border: 0; font-weight: 700; }
 .sum3.cx3 b { font-size: .95rem; white-space: nowrap; }
 .push-row span { text-transform: none; }
+
+/* ===== 1.5.0: modo fácil ===== */
+.big4 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 12px; }
+.big4 button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 92px; border-radius: 18px; border: 2px solid var(--line); background: var(--card, #fff); color: inherit; font: inherit; font-size: 1.15rem; font-weight: 700; cursor: pointer; }
+.big4 button span { font-size: 2rem; line-height: 1; }
+.big4 button:first-child { border-color: var(--danger); }
+.big4 button:nth-child(2) { border-color: var(--pri); }
+.big4 button:active { transform: scale(.97); }
+.hero-sm .pet-stage { height: 150px; display: flex; justify-content: center; }
+.hero-sm .pet-stage svg { height: 150px; width: auto; max-width: 100%; }
+.hero-sm .bubble { font-size: 1rem; }
+
+/* ===== 1.5.1: "Você tem agora" ===== */
+.tot-split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 6px; }
+.tot-split > div { background: rgba(255,255,255,.14); border-radius: 14px; padding: 8px 10px; display: flex; flex-direction: column; }
+.tot-split b { font-size: 1.2rem; }
+.tot-split small { opacity: .9; }
+.tot-split .neg-box { background: rgba(255,255,255,.92); color: var(--danger); }
+.card.total .link.light { color: #fff; opacity: .9; font-size: .85rem; align-self: flex-start; padding: 2px 0; }
